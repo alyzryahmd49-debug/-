@@ -34,7 +34,7 @@ import java.util.Date
 import java.util.Locale
 
 data class CommunityMessage(
-    val id: String = System.currentTimeMillis().toString(),
+    val id: String = "",
     val senderName: String = "",
     val senderRole: String = "",
     val text: String = "",
@@ -44,7 +44,7 @@ data class CommunityMessage(
 )
 
 data class NetworkCommunityPost(
-    val id: String = System.currentTimeMillis().toString(),
+    val id: String = "",
     val author: String = "",
     val role: String = "",
     val text: String = "",
@@ -71,12 +71,9 @@ fun ChatScreen(
     var selectedTag by remember { mutableStateOf("ملاحظة صيانة") }
     var showAddPostForm by remember { mutableStateOf(false) }
 
-    // حذف / تعديل الرسائل
     var editingMessage by remember { mutableStateOf<CommunityMessage?>(null) }
     var editingText by remember { mutableStateOf("") }
     var deletingMessage by remember { mutableStateOf<CommunityMessage?>(null) }
-
-    // حذف المنشورات
     var deletingPost by remember { mutableStateOf<NetworkCommunityPost?>(null) }
 
     val channels = listOf(
@@ -283,14 +280,13 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(activeChannelMessages, key = { it.id }) { msg ->
-                    val isSelf = msg.senderName.equals(session.username, ignoreCase = true)
+                    val isSelf = msg.senderName.trim().equals(session.username.trim(), ignoreCase = true)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start,
                         verticalAlignment = Alignment.Bottom
                     ) {
                         if (isSelf) {
-                            // أزرار التعديل والحذف (تظهر فقط لرسائلك)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = {
@@ -568,7 +564,7 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(communityPosts, key = { it.id }) { post ->
-                    val isMyPost = post.author.equals(session.username, ignoreCase = true)
+                    val isMyPost = post.author.trim().equals(session.username.trim(), ignoreCase = true)
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
@@ -723,8 +719,12 @@ fun ChatScreen(
             confirmButton = {
                 Button(onClick = {
                     val newText = editingText.trim()
-                    if (newText.isNotBlank()) {
-                        db.collection("community_messages").document(msg.id).update("text", newText)
+                    if (newText.isNotBlank() && msg.id.isNotBlank()) {
+                        try {
+                            db.collection("community_messages").document(msg.id).update("text", newText)
+                        } catch (e: Exception) {
+                            Log.e("Firestore", "Update failed", e)
+                        }
                     }
                     editingMessage = null
                 }) {
@@ -746,7 +746,13 @@ fun ChatScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        db.collection("community_messages").document(msg.id).delete()
+                        if (msg.id.isNotBlank()) {
+                            try {
+                                db.collection("community_messages").document(msg.id).delete()
+                            } catch (e: Exception) {
+                                Log.e("Firestore", "Delete failed", e)
+                            }
+                        }
                         deletingMessage = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
@@ -769,7 +775,13 @@ fun ChatScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        db.collection("community_posts").document(post.id).delete()
+                        if (post.id.isNotBlank()) {
+                            try {
+                                db.collection("community_posts").document(post.id).delete()
+                            } catch (e: Exception) {
+                                Log.e("Firestore", "Delete failed", e)
+                            }
+                        }
                         deletingPost = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
