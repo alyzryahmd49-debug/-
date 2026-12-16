@@ -276,4 +276,51 @@ fun ProfileScreen(
                         value = tempName,
                         onValueChange = { tempName = it },
                         label = { Text("الاسم الشخصي / المعرف") },
-                        singleLine = true, 
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = tempBio,
+                        onValueChange = { tempBio = it },
+                        label = { Text("الوصف التعريفي (Bio)") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (tempName.isNotBlank()) {
+                            displayName = tempName
+                            userBio = tempBio
+                            // حفظ جميع الحقول
+                            db.collection("users").document(session.username)
+                                .set(mapOf(
+                                    "displayName" to tempName,
+                                    "bio" to tempBio,
+                                    "profileImageBase64" to profileImageBase64
+                                ))
+                        }
+                        showEditProfileDialog = false
+                    }
+                ) {
+                    Text("حفظ التغييرات")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditProfileDialog = false }) {
+                    Text("إلغاء")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ProfileStatItem(number: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(text = number, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+    }
+} 
