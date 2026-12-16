@@ -418,7 +418,7 @@ fun ChatScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(56.dp) // <-- تم التعديل هنا (كان 42.dp)
                 )
 
                 IconButton(
@@ -441,7 +441,7 @@ fun ChatScreen(
                     },
                     enabled = inputMessage.isNotBlank(),
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(56.dp) // <-- تم التعديل هنا (كان 42.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (inputMessage.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                 ) {
