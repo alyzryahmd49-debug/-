@@ -38,7 +38,7 @@ import java.util.Locale
 
 data class AiChatMessage(
     val id: String = System.currentTimeMillis().toString(),
-    val sender: String, // "user" or "ai"
+    val sender: String,
     val text: String,
     val timestamp: String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
     val isCommand: Boolean = false
@@ -157,7 +157,6 @@ fun AiAssistantScreen(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Ultra-Compact AI Header Card - Slim Single Row
         Card(
             shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -219,7 +218,6 @@ fun AiAssistantScreen(
             }
         }
 
-        // Quick Suggestion Chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -241,7 +239,6 @@ fun AiAssistantScreen(
             }
         }
 
-        // Messages List
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -345,7 +342,7 @@ fun AiAssistantScreen(
             }
         }
 
-        // Bottom Input Row - Ultra-Compact & Side-by-Side
+        // Bottom Input Row - Modified height to 56.dp for better visibility
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -360,7 +357,7 @@ fun AiAssistantScreen(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(42.dp)
+                    .height(56.dp) // <-- التعديل الوحيد: كان 42.dp
             )
 
             IconButton(
@@ -374,7 +371,7 @@ fun AiAssistantScreen(
                 },
                 enabled = userInput.isNotBlank() && !isGenerating,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(56.dp) // <-- تم تكبير زر الإرسال أيضاً ليتناسب مع الحقل
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (userInput.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
             ) {
