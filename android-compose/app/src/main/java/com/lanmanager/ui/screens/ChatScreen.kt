@@ -71,6 +71,14 @@ fun ChatScreen(
     var selectedTag by remember { mutableStateOf("ملاحظة صيانة") }
     var showAddPostForm by remember { mutableStateOf(false) }
 
+    // حذف / تعديل الرسائل
+    var editingMessage by remember { mutableStateOf<CommunityMessage?>(null) }
+    var editingText by remember { mutableStateOf("") }
+    var deletingMessage by remember { mutableStateOf<CommunityMessage?>(null) }
+
+    // حذف المنشورات
+    var deletingPost by remember { mutableStateOf<NetworkCommunityPost?>(null) }
+
     val channels = listOf(
         Pair("general", "قناة شبكتي العامة (الرئيسية)"),
         Pair("maintenance", "فريق الصيانة الميدانية"),
@@ -79,13 +87,9 @@ fun ChatScreen(
 
     val postTags = listOf("ملاحظة صيانة", "إصلاح عطل", "ترقية شبكة", "تنبيه ميداني", "تقرير راوتر")
 
-    // قائمة الرسائل (سيتم تحديثها من Firestore)
     val messages = remember { mutableStateListOf<CommunityMessage>() }
-
-    // قائمة المنشورات (سيتم تحديثها من Firestore)
     val communityPosts = remember { mutableStateListOf<NetworkCommunityPost>() }
 
-    // الاستماع للتغييرات في Firestore (الرسائل)
     LaunchedEffect(selectedChannel) {
         messages.clear()
         db.collection("community_messages")
@@ -98,7 +102,7 @@ fun ChatScreen(
                 }
                 if (snapshot != null) {
                     val newMessages = snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(CommunityMessage::class.java)
+                        doc.toObject(CommunityMessage::class.java)?.copy(id = doc.id)
                     }
                     messages.clear()
                     messages.addAll(newMessages)
@@ -106,7 +110,6 @@ fun ChatScreen(
             }
     }
 
-    // الاستماع للتغييرات في Firestore (المنشورات)
     LaunchedEffect(Unit) {
         db.collection("community_posts")
             .orderBy("timestamp", Query.Direction.DESCENDING)
@@ -117,7 +120,7 @@ fun ChatScreen(
                 }
                 if (snapshot != null) {
                     val newPosts = snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(NetworkCommunityPost::class.java)
+                        doc.toObject(NetworkCommunityPost::class.java)?.copy(id = doc.id)
                     }
                     communityPosts.clear()
                     communityPosts.addAll(newPosts)
@@ -279,12 +282,44 @@ fun ChatScreen(
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(activeChannelMessages) { msg ->
-                    val isSelf = msg.senderName.contains(session.username, ignoreCase = true)
+                items(activeChannelMessages, key = { it.id }) { msg ->
+                    val isSelf = msg.senderName.equals(session.username, ignoreCase = true)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start
+                        horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start,
+                        verticalAlignment = Alignment.Bottom
                     ) {
+                        if (isSelf) {
+                            // أزرار التعديل والحذف (تظهر فقط لرسائلك)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        editingMessage = msg
+                                        editingText = msg.text
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "تعديل",
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { deletingMessage = msg },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "حذف",
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+
                         Card(
                             shape = RoundedCornerShape(
                                 topStart = 12.dp,
@@ -296,7 +331,7 @@ fun ChatScreen(
                                 containerColor = if (isSelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
                             ),
                             border = if (!isSelf) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                            modifier = Modifier.widthIn(max = 300.dp)
+                            modifier = Modifier.widthIn(max = 280.dp)
                         ) {
                             Column(
                                 modifier = Modifier.padding(8.dp),
@@ -312,7 +347,7 @@ fun ChatScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = msg.senderName,
+                                            text = if (isSelf) "أنت" else msg.senderName,
                                             fontWeight = FontWeight.Bold,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isSelf) Color.White.copy(alpha = 0.95f) else MaterialTheme.colorScheme.primary,
@@ -532,11 +567,15 @@ fun ChatScreen(
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(communityPosts) { post ->
+                items(communityPosts, key = { it.id }) { post ->
+                    val isMyPost = post.author.equals(session.username, ignoreCase = true)
                     Card(
                         shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isMyPost) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                            else MaterialTheme.colorScheme.surface
+                        ),
+                        border = BorderStroke(1.dp, if (isMyPost) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -568,7 +607,7 @@ fun ChatScreen(
                                     }
                                     Column {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text(post.author, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall, fontSize = 11.5.sp)
+                                            Text(if (isMyPost) "أنت" else post.author, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall, fontSize = 11.5.sp)
                                             if (post.isVerified) {
                                                 Icon(Icons.Default.Verified, contentDescription = null, tint = Color(0xFF0284C7), modifier = Modifier.size(13.dp))
                                             }
@@ -577,17 +616,44 @@ fun ChatScreen(
                                     }
                                 }
 
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFF4F46E5).copy(alpha = 0.12f)
-                                ) {
-                                    Text(
-                                        text = post.tag,
-                                        color = Color(0xFF4F46E5),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (isMyPost) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                        ) {
+                                            Text(
+                                                text = "منشورك",
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 9.5.sp,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { deletingPost = post },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "حذف المنشور",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = Color(0xFF4F46E5).copy(alpha = 0.12f)
+                                    ) {
+                                        Text(
+                                            text = post.tag,
+                                            color = Color(0xFF4F46E5),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -639,5 +705,81 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    // نافذة تعديل الرسالة
+    editingMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { editingMessage = null },
+            title = { Text("تعديل الرسالة", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = editingText,
+                    onValueChange = { editingText = it },
+                    label = { Text("نص الرسالة") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val newText = editingText.trim()
+                    if (newText.isNotBlank()) {
+                        db.collection("community_messages").document(msg.id).update("text", newText)
+                    }
+                    editingMessage = null
+                }) {
+                    Text("حفظ")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMessage = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    // تأكيد حذف الرسالة
+    deletingMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { deletingMessage = null },
+            title = { Text("حذف الرسالة", fontWeight = FontWeight.Bold) },
+            text = { Text("هل أنت متأكد من حذف هذه الرسالة؟") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        db.collection("community_messages").document(msg.id).delete()
+                        deletingMessage = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("حذف")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingMessage = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    // تأكيد حذف المنشور
+    deletingPost?.let { post ->
+        AlertDialog(
+            onDismissRequest = { deletingPost = null },
+            title = { Text("حذف المنشور", fontWeight = FontWeight.Bold) },
+            text = { Text("هل أنت متأكد من حذف هذا المنشور؟") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        db.collection("community_posts").document(post.id).delete()
+                        deletingPost = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("حذف")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingPost = null }) { Text("إلغاء") }
+            }
+        )
     }
 } 
