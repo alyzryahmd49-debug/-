@@ -6,13 +6,12 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.firestore.FirebaseFirestore
+import com.lanmanager.model.DeviceStatus
 import com.lanmanager.model.NetworkDevice
 import com.lanmanager.model.UserRole
 import com.lanmanager.model.UserSession
@@ -55,7 +55,6 @@ fun ProfileScreen(
     var myPostsCount by remember { mutableStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
 
-    // تحميل بيانات الملف الشخصي من Firestore
     LaunchedEffect(session.username) {
         db.collection("users").document(session.username).get()
             .addOnSuccessListener { doc ->
@@ -68,7 +67,6 @@ fun ProfileScreen(
             .addOnFailureListener { e -> Log.e("Profile", "Load failed", e) }
     }
 
-    // حساب عدد منشورات المستخدم
     LaunchedEffect(session.username) {
         db.collection("community_posts")
             .whereEqualTo("author", session.username)
@@ -77,7 +75,6 @@ fun ProfileScreen(
             }
     }
 
-    // اختيار صورة من المعرض
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
@@ -87,14 +84,12 @@ fun ProfileScreen(
             bitmap.compress(Bitmap.CompressFormat.JPEG, 50, baos)
             val base64 = Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT)
             profileImageBase64 = base64
-            // حفظ الصورة في Firestore
             db.collection("users").document(session.username)
                 .set(mapOf("profileImageBase64" to base64))
         }
     }
 
-    // حساب نسبة نشاط الشبكة
-    val onlineCount = devices.count { it.status == com.lanmanager.model.DeviceStatus.ONLINE }
+    val onlineCount = devices.count { it.status == DeviceStatus.ONLINE }
     val totalCount = devices.size
     val networkActivity = if (totalCount > 0) (onlineCount * 100 / totalCount) else 0
 
@@ -105,7 +100,6 @@ fun ProfileScreen(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. بطاقة الملف الشخصي
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -114,7 +108,6 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
-                // غلاف (Banner) - يمكن تركه كتدرج لوني أو إزالة الألوان
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -134,7 +127,6 @@ fun ProfileScreen(
                     )
                 }
 
-                // الصورة الشخصية + الاسم + الوصف
                 Column(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -148,7 +140,6 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // الصورة الشخصية (أو الحرف الأول)
                             Box(
                                 modifier = Modifier
                                     .size(56.dp)
@@ -210,7 +201,6 @@ fun ProfileScreen(
                         }
                     }
 
-                    // زر اختيار صورة
                     OutlinedButton(
                         onClick = { imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         shape = RoundedCornerShape(8.dp),
@@ -221,7 +211,6 @@ fun ProfileScreen(
                         Text("تغيير الصورة الشخصية", fontSize = 12.sp)
                     }
 
-                    // الوصف
                     if (userBio.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -239,7 +228,6 @@ fun ProfileScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                    // الإحصائيات الحقيقية
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceAround
@@ -253,29 +241,6 @@ fun ProfileScreen(
             }
         }
 
-        // 2. إعدادات الخصوصية (كما هي)
-        Card(
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                    Text("الخصوصية وإعدادات الحساب", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                }
-                // ... (باقي إعدادات الخصوصية كما هي)
-            }
-        }
-
-        // 4. زر تسجيل الخروج
         OutlinedButton(
             onClick = onLogout,
             shape = RoundedCornerShape(10.dp),
@@ -290,7 +255,6 @@ fun ProfileScreen(
         }
     }
 
-    // نافذة تعديل الاسم والوصف
     if (showEditProfileDialog) {
         var tempName by remember { mutableStateOf(displayName) }
         var tempBio by remember { mutableStateOf(userBio) }
@@ -322,7 +286,6 @@ fun ProfileScreen(
                         if (tempName.isNotBlank()) {
                             displayName = tempName
                             userBio = tempBio
-                            // حفظ في Firestore
                             db.collection("users").document(session.username)
                                 .set(mapOf(
                                     "displayName" to tempName,
@@ -350,4 +313,4 @@ private fun ProfileStatItem(number: String, label: String) {
         Text(text = number, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     }
-} 
+}
