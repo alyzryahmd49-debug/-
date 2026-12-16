@@ -40,7 +40,6 @@ import androidx.compose.foundation.shape.CircleShape
 import com.lanmanager.ui.screens.*
 import com.lanmanager.ui.theme.LanManagerTheme
 import kotlinx.coroutines.launch
-import androidx.compose.ui.unit.sp
 
 enum class BottomTab(val label: String, val icon: ImageVector) {
     HOME("الرئيسية", Icons.Default.Home),
@@ -287,7 +286,6 @@ fun LanManagerApp(
                         }
                     },
                     actions = {
-                        // Real-time network disconnect indicator badge
                         if (!isNetworkOnline) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -316,7 +314,6 @@ fun LanManagerApp(
                             }
                         }
 
-                        // Profile Avatar Chip (Navigates to Profile)
                         val isAdm = activeSession.role == UserRole.ADMIN
                         val chipColor = if (isAdm) Color(0xFF4F46E5) else Color(0xFFD97706)
                         Surface(
@@ -347,7 +344,6 @@ fun LanManagerApp(
                             }
                         }
 
-                        // Settings Icon Button (Navigates to Settings with Badged counter)
                         IconButton(
                             onClick = { selectedTab = BottomTab.SETTINGS }
                         ) {
@@ -375,7 +371,6 @@ fun LanManagerApp(
                 )
             },
             bottomBar = {
-                // Prominent, Creative High-Tech Navigation Dock
                 val primaryTabs = listOf(
                     BottomTab.HOME,
                     BottomTab.DEVICES,
@@ -490,229 +485,230 @@ fun LanManagerApp(
 
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         when (selectedTab) {
-                    BottomTab.HOME -> DashboardScreen(
-                        devices = devices,
-                        username = activeSession.username,
-                        subnetStatusText = subnetStatusText,
-                        isScanning = isScanning,
-                        isSyncingMikroTik = isSyncingMikroTik,
-                        isMikroTikConfigured = isMikroTikConfigured,
-                        isNetworkOnline = isNetworkOnline,
-                        networkSettings = networkSettings,
-                        onScanRealNetwork = {
-                            scope.launch {
-                                isScanning = true
-                                val info = LanScanner.detectLocalSubnet(context)
-                                val detected = LanScanner.scanRealLocalSubnet(context)
-                                if (info != null) {
-                                    if (isAdmin && info.gatewayIp != null) {
-                                        updateSettings(
-                                            networkSettings.copy(
-                                                gatewayIp = info.gatewayIp,
-                                                dnsPrimary = info.dnsIp ?: networkSettings.dnsPrimary
-                                            )
-                                        )
-                                    }
-                                    val existingIps = devices.map { it.ipAddress }.toSet()
-                                    val newOnes = detected.filter { it.ipAddress !in existingIps }
-                                    val refreshed = devices.map { existing ->
-                                        val hit = detected.find { it.ipAddress == existing.ipAddress }
-                                        if (hit != null) existing.copy(status = DeviceStatus.ONLINE) else existing
-                                    }
-                                    updateDevices(newOnes + refreshed)
-                                    subnetStatusText = "الشبكة ${info.subnetPrefix}.0/24 · تم رصد ${detected.size} أجهزة نشطة"
-                                } else {
-                                    subnetStatusText = "يرجى الاتصال بشبكة Wi-Fi حقيقية للمسح"
-                                }
-                                isScanning = false
-                            }
-                        },
-                        onSyncMikroTik = { syncMikroTik() },
-                        onNavigateDevices = { _ -> selectedTab = BottomTab.DEVICES },
-                        onNavigateMap = { devId ->
-                            if (devId.isNotBlank()) focusedDeviceId = devId
-                            selectedTab = BottomTab.MAP
-                        },
-                        onNavigateSettings = { selectedTab = BottomTab.SETTINGS }
-                    )
-
-                    BottomTab.DEVICES -> DevicesScreen(
-                        devices = devices,
-                        userRole = activeSession.role,
-                        isMikroTikConfigured = isMikroTikConfigured,
-                        isSyncing = isSyncingMikroTik || isScanning,
-                        onLocateDevice = { devId ->
-                            focusedDeviceId = devId
-                            selectedTab = BottomTab.MAP
-                        },
-                        onAddOrRequestDevice = { newDevice ->
-                            if (isAdmin) {
-                                updateDevices(listOf(newDevice) + devices)
-                            } else {
-                                updateRequests(
-                                    listOf(
-                                        ApprovalRequest(
-                                            id = System.currentTimeMillis().toString(),
-                                            summary = "طلب إضافة جهاز: ${newDevice.name} (${newDevice.ipAddress})",
-                                            requestedBy = activeSession.username,
-                                            newDevice = newDevice
-                                        )
-                                    ) + approvalRequests
-                                )
-                            }
-                        },
-                        onEditOrRequestDevice = { updated ->
-                            if (isAdmin) {
-                                updateDevices(devices.map { if (it.id == updated.id) updated else it })
-                            } else {
-                                updateRequests(
-                                    listOf(
-                                        ApprovalRequest(
-                                            id = System.currentTimeMillis().toString(),
-                                            summary = "طلب تعديل جهاز: ${updated.name} -> ${updated.ipAddress}",
-                                            requestedBy = activeSession.username,
-                                            targetDeviceId = updated.id,
-                                            updatedIp = updated.ipAddress
-                                        )
-                                    ) + approvalRequests
-                                )
-                            }
-                        },
-                        onDeleteDevice = { deviceId ->
-                            if (isAdmin) {
-                                val remaining = devices.filterNot { it.id == deviceId }
-                                updateDevices(remaining)
-                                if (focusedDeviceId == deviceId) {
-                                    focusedDeviceId = remaining.firstOrNull()?.id ?: ""
-                                }
-                            }
-                        },
-                        onToggleInterface = { iface, enable ->
-                            toggleInterface(iface, enable)
-                        },
-                        onSyncMikroTik = {
-                            if (isMikroTikConfigured) {
-                                syncMikroTik()
-                            } else {
-                                scope.launch {
-                                    isScanning = true
-                                    val detected = LanScanner.scanRealLocalSubnet(context)
-                                    if (detected.isNotEmpty()) {
-                                        val existingIps = devices.map { it.ipAddress }.toSet()
-                                        val newOnes = detected.filter { it.ipAddress !in existingIps }
-                                        val refreshed = devices.map { existing ->
-                                            val hit = detected.find { it.ipAddress == existing.ipAddress }
-                                            if (hit != null) existing.copy(status = DeviceStatus.ONLINE) else existing
+                            BottomTab.HOME -> DashboardScreen(
+                                devices = devices,
+                                username = activeSession.username,
+                                subnetStatusText = subnetStatusText,
+                                isScanning = isScanning,
+                                isSyncingMikroTik = isSyncingMikroTik,
+                                isMikroTikConfigured = isMikroTikConfigured,
+                                isNetworkOnline = isNetworkOnline,
+                                networkSettings = networkSettings,
+                                onScanRealNetwork = {
+                                    scope.launch {
+                                        isScanning = true
+                                        val info = LanScanner.detectLocalSubnet(context)
+                                        val detected = LanScanner.scanRealLocalSubnet(context)
+                                        if (info != null) {
+                                            if (isAdmin && info.gatewayIp != null) {
+                                                updateSettings(
+                                                    networkSettings.copy(
+                                                        gatewayIp = info.gatewayIp,
+                                                        dnsPrimary = info.dnsIp ?: networkSettings.dnsPrimary
+                                                    )
+                                                )
+                                            }
+                                            val existingIps = devices.map { it.ipAddress }.toSet()
+                                            val newOnes = detected.filter { it.ipAddress !in existingIps }
+                                            val refreshed = devices.map { existing ->
+                                                val hit = detected.find { it.ipAddress == existing.ipAddress }
+                                                if (hit != null) existing.copy(status = DeviceStatus.ONLINE) else existing
+                                            }
+                                            updateDevices(newOnes + refreshed)
+                                            subnetStatusText = "الشبكة ${info.subnetPrefix}.0/24 · تم رصد ${detected.size} أجهزة نشطة"
+                                        } else {
+                                            subnetStatusText = "يرجى الاتصال بشبكة Wi-Fi حقيقية للمسح"
                                         }
-                                        updateDevices(newOnes + refreshed)
+                                        isScanning = false
                                     }
-                                    isScanning = false
-                                }
-                            }
-                        },
-                        onNavigateSettings = { selectedTab = BottomTab.SETTINGS }
-                    )
-
-                    BottomTab.MAP -> MapScreen(
-                        devices = devices,
-                        focusedDevice = focusedDevice,
-                        isAdmin = isAdmin,
-                        isMikroTikConfigured = isMikroTikConfigured,
-                        onSelectDevice = { focusedDeviceId = it.id },
-                        onUpdateDeviceLocation = { deviceId, lat, lng ->
-                            updateDevices(
-                                devices.map {
-                                    if (it.id == deviceId) it.copy(latitude = lat, longitude = lng) else it
-                                }
+                                },
+                                onSyncMikroTik = { syncMikroTik() },
+                                onNavigateDevices = { _ -> selectedTab = BottomTab.DEVICES },
+                                onNavigateMap = { devId ->
+                                    if (devId.isNotBlank()) focusedDeviceId = devId
+                                    selectedTab = BottomTab.MAP
+                                },
+                                onNavigateSettings = { selectedTab = BottomTab.SETTINGS }
                             )
-                        },
-                        onNavigateSettings = { selectedTab = BottomTab.SETTINGS }
-                    )
 
-                    BottomTab.AI -> AiAssistantScreen(
-                        devices = devices,
-                        networkSettings = networkSettings,
-                        isMikroTikConfigured = isMikroTikConfigured,
-                        username = activeSession.username
-                    )
-
-                    BottomTab.CHAT -> ChatScreen(
-                        session = activeSession
-                    )
-
-                    BottomTab.PROFILE -> ProfileScreen(
-                        session = activeSession,
-                        onLogout = { session = null }
-                    )
-
-                    BottomTab.SETTINGS -> SettingsScreen(
-                        session = activeSession,
-                        networkSettings = networkSettings,
-                        approvalRequests = approvalRequests,
-                        isDarkTheme = isDarkTheme,
-                        onToggleDarkTheme = onToggleDarkTheme,
-                        alertsEnabled = alertsEnabled,
-                        onToggleAlerts = { enabled ->
-                            alertsEnabled = enabled
-                            LocalStorage.setAlertsEnabled(context, enabled)
-                        },
-                        onUpdateOrRequestNetworkSettings = { updated ->
-                            if (isAdmin) {
-                                updateSettings(updated)
-                            } else {
-                                updateRequests(
-                                    listOf(
-                                        ApprovalRequest(
-                                            id = System.currentTimeMillis().toString(),
-                                            summary = "طلب تعديل إعدادات الشبكة (${updated.gatewayIp})",
-                                            requestedBy = activeSession.username,
-                                            updatedSettings = updated
+                            BottomTab.DEVICES -> DevicesScreen(
+                                devices = devices,
+                                userRole = activeSession.role,
+                                isMikroTikConfigured = isMikroTikConfigured,
+                                isSyncing = isSyncingMikroTik || isScanning,
+                                onLocateDevice = { devId ->
+                                    focusedDeviceId = devId
+                                    selectedTab = BottomTab.MAP
+                                },
+                                onAddOrRequestDevice = { newDevice ->
+                                    if (isAdmin) {
+                                        updateDevices(listOf(newDevice) + devices)
+                                    } else {
+                                        updateRequests(
+                                            listOf(
+                                                ApprovalRequest(
+                                                    id = System.currentTimeMillis().toString(),
+                                                    summary = "طلب إضافة جهاز: ${newDevice.name} (${newDevice.ipAddress})",
+                                                    requestedBy = activeSession.username,
+                                                    newDevice = newDevice
+                                                )
+                                            ) + approvalRequests
                                         )
-                                    ) + approvalRequests
-                                )
-                            }
-                        },
-                        onApproveRequest = { reqId ->
-                            val req = approvalRequests.find { it.id == reqId }
-                            if (req != null && req.status == RequestStatus.PENDING && isAdmin) {
-                                req.newDevice?.let { updateDevices(listOf(it) + devices) }
-                                if (req.targetDeviceId != null && req.updatedIp != null) {
+                                    }
+                                },
+                                onEditOrRequestDevice = { updated ->
+                                    if (isAdmin) {
+                                        updateDevices(devices.map { if (it.id == updated.id) updated else it })
+                                    } else {
+                                        updateRequests(
+                                            listOf(
+                                                ApprovalRequest(
+                                                    id = System.currentTimeMillis().toString(),
+                                                    summary = "طلب تعديل جهاز: ${updated.name} -> ${updated.ipAddress}",
+                                                    requestedBy = activeSession.username,
+                                                    targetDeviceId = updated.id,
+                                                    updatedIp = updated.ipAddress
+                                                )
+                                            ) + approvalRequests
+                                        )
+                                    }
+                                },
+                                onDeleteDevice = { deviceId ->
+                                    if (isAdmin) {
+                                        val remaining = devices.filterNot { it.id == deviceId }
+                                        updateDevices(remaining)
+                                        if (focusedDeviceId == deviceId) {
+                                            focusedDeviceId = remaining.firstOrNull()?.id ?: ""
+                                        }
+                                    }
+                                },
+                                onToggleInterface = { iface, enable ->
+                                    toggleInterface(iface, enable)
+                                },
+                                onSyncMikroTik = {
+                                    if (isMikroTikConfigured) {
+                                        syncMikroTik()
+                                    } else {
+                                        scope.launch {
+                                            isScanning = true
+                                            val detected = LanScanner.scanRealLocalSubnet(context)
+                                            if (detected.isNotEmpty()) {
+                                                val existingIps = devices.map { it.ipAddress }.toSet()
+                                                val newOnes = detected.filter { it.ipAddress !in existingIps }
+                                                val refreshed = devices.map { existing ->
+                                                    val hit = detected.find { it.ipAddress == existing.ipAddress }
+                                                    if (hit != null) existing.copy(status = DeviceStatus.ONLINE) else existing
+                                                }
+                                                updateDevices(newOnes + refreshed)
+                                            }
+                                            isScanning = false
+                                        }
+                                    }
+                                },
+                                onNavigateSettings = { selectedTab = BottomTab.SETTINGS }
+                            )
+
+                            BottomTab.MAP -> MapScreen(
+                                devices = devices,
+                                focusedDevice = focusedDevice,
+                                isAdmin = isAdmin,
+                                isMikroTikConfigured = isMikroTikConfigured,
+                                onSelectDevice = { focusedDeviceId = it.id },
+                                onUpdateDeviceLocation = { deviceId, lat, lng ->
                                     updateDevices(
                                         devices.map {
-                                            if (it.id == req.targetDeviceId) it.copy(ipAddress = req.updatedIp) else it
+                                            if (it.id == deviceId) it.copy(latitude = lat, longitude = lng) else it
                                         }
                                     )
+                                },
+                                onNavigateSettings = { selectedTab = BottomTab.SETTINGS }
+                            )
+
+                            BottomTab.AI -> AiAssistantScreen(
+                                devices = devices,
+                                networkSettings = networkSettings,
+                                isMikroTikConfigured = isMikroTikConfigured,
+                                username = activeSession.username
+                            )
+
+                            BottomTab.CHAT -> ChatScreen(
+                                session = activeSession
+                            )
+
+                            BottomTab.PROFILE -> ProfileScreen(
+                                session = activeSession,
+                                devices = devices,  // <-- تم إضافة هذا السطر
+                                onLogout = { session = null }
+                            )
+
+                            BottomTab.SETTINGS -> SettingsScreen(
+                                session = activeSession,
+                                networkSettings = networkSettings,
+                                approvalRequests = approvalRequests,
+                                isDarkTheme = isDarkTheme,
+                                onToggleDarkTheme = onToggleDarkTheme,
+                                alertsEnabled = alertsEnabled,
+                                onToggleAlerts = { enabled ->
+                                    alertsEnabled = enabled
+                                    LocalStorage.setAlertsEnabled(context, enabled)
+                                },
+                                onUpdateOrRequestNetworkSettings = { updated ->
+                                    if (isAdmin) {
+                                        updateSettings(updated)
+                                    } else {
+                                        updateRequests(
+                                            listOf(
+                                                ApprovalRequest(
+                                                    id = System.currentTimeMillis().toString(),
+                                                    summary = "طلب تعديل إعدادات الشبكة (${updated.gatewayIp})",
+                                                    requestedBy = activeSession.username,
+                                                    updatedSettings = updated
+                                                )
+                                            ) + approvalRequests
+                                        )
+                                    }
+                                },
+                                onApproveRequest = { reqId ->
+                                    val req = approvalRequests.find { it.id == reqId }
+                                    if (req != null && req.status == RequestStatus.PENDING && isAdmin) {
+                                        req.newDevice?.let { updateDevices(listOf(it) + devices) }
+                                        if (req.targetDeviceId != null && req.updatedIp != null) {
+                                            updateDevices(
+                                                devices.map {
+                                                    if (it.id == req.targetDeviceId) it.copy(ipAddress = req.updatedIp) else it
+                                                }
+                                            )
+                                        }
+                                        req.updatedSettings?.let { updateSettings(it) }
+                                        updateRequests(
+                                            approvalRequests.map {
+                                                if (it.id == reqId) it.copy(status = RequestStatus.APPROVED) else it
+                                            }
+                                        )
+                                    }
+                                },
+                                onRejectRequest = { reqId ->
+                                    if (isAdmin) {
+                                        updateRequests(
+                                            approvalRequests.map {
+                                                if (it.id == reqId) it.copy(status = RequestStatus.REJECTED) else it
+                                            }
+                                        )
+                                    }
+                                },
+                                onDevicesUpdated = { newDevices ->
+                                    updateDevices(newDevices)
+                                },
+                                onLogout = { session = null },
+                                licenseStatus = licenseStatus,
+                                onRefreshLicense = {
+                                    licenseStatus = LicenseManager.checkLicenseStatus(context)
                                 }
-                                req.updatedSettings?.let { updateSettings(it) }
-                                updateRequests(
-                                    approvalRequests.map {
-                                        if (it.id == reqId) it.copy(status = RequestStatus.APPROVED) else it
-                                    }
-                                )
-                            }
-                        },
-                        onRejectRequest = { reqId ->
-                            if (isAdmin) {
-                                updateRequests(
-                                    approvalRequests.map {
-                                        if (it.id == reqId) it.copy(status = RequestStatus.REJECTED) else it
-                                    }
-                                )
-                            }
-                        },
-                        onDevicesUpdated = { newDevices ->
-                            updateDevices(newDevices)
-                        },
-                        onLogout = { session = null },
-                        licenseStatus = licenseStatus,
-                        onRefreshLicense = {
-                            licenseStatus = LicenseManager.checkLicenseStatus(context)
+                            )
                         }
-                    )
+                    }
                 }
             }
         }
     }
-}
-}
-}
+} 
