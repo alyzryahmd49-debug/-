@@ -84,8 +84,18 @@ fun ProfileScreen(
             bitmap.compress(Bitmap.CompressFormat.JPEG, 50, baos)
             val base64 = Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT)
             profileImageBase64 = base64
+            // تحديث الحقل فقط بدلاً من استبدال المستند بالكامل
             db.collection("users").document(session.username)
-                .set(mapOf("profileImageBase64" to base64))
+                .update(mapOf("profileImageBase64" to base64))
+                .addOnFailureListener { e ->
+                    // إذا فشل update (لأن المستند غير موجود)، استخدم set مع كل الحقول
+                    db.collection("users").document(session.username)
+                        .set(mapOf(
+                            "displayName" to displayName,
+                            "bio" to userBio,
+                            "profileImageBase64" to base64
+                        ))
+                }
         }
     }
 
@@ -245,9 +255,7 @@ fun ProfileScreen(
             onClick = onLogout,
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
+            modifier = Modifier.fillMaxWidth().height(42.dp)
         ) {
             Icon(Icons.Default.ExitToApp, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
@@ -268,49 +276,4 @@ fun ProfileScreen(
                         value = tempName,
                         onValueChange = { tempName = it },
                         label = { Text("الاسم الشخصي / المعرف") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tempBio,
-                        onValueChange = { tempBio = it },
-                        label = { Text("الوصف التعريفي (Bio)") },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (tempName.isNotBlank()) {
-                            displayName = tempName
-                            userBio = tempBio
-                            db.collection("users").document(session.username)
-                                .set(mapOf(
-                                    "displayName" to tempName,
-                                    "bio" to tempBio
-                                ))
-                        }
-                        showEditProfileDialog = false
-                    }
-                ) {
-                    Text("حفظ التغييرات")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditProfileDialog = false }) {
-                    Text("إلغاء")
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun ProfileStatItem(number: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = number, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-    }
-}
+                        singleLine = true, 
