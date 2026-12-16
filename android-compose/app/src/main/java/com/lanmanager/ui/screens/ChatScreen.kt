@@ -1,5 +1,6 @@
 package com.lanmanager.ui.screens
 
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -23,6 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.lanmanager.model.UserRole
 import com.lanmanager.model.UserSession
 import kotlinx.coroutines.launch
@@ -32,9 +35,9 @@ import java.util.Locale
 
 data class CommunityMessage(
     val id: String = System.currentTimeMillis().toString(),
-    val senderName: String,
-    val senderRole: String,
-    val text: String,
+    val senderName: String = "",
+    val senderRole: String = "",
+    val text: String = "",
     val channel: String = "general",
     val timestamp: String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
     val isAlert: Boolean = false
@@ -42,9 +45,9 @@ data class CommunityMessage(
 
 data class NetworkCommunityPost(
     val id: String = System.currentTimeMillis().toString(),
-    val author: String,
-    val role: String,
-    val text: String,
+    val author: String = "",
+    val role: String = "",
+    val text: String = "",
     val tag: String = "ملاحظة صيانة",
     val timestamp: String = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()).format(Date()),
     var likesCount: Int = 2,
@@ -58,6 +61,7 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val chatListState = rememberLazyListState()
     val postsListState = rememberLazyListState()
+    val db = remember { FirebaseFirestore.getInstance() }
 
     var activeTab by remember { mutableStateOf(0) }
     var selectedChannel by remember { mutableStateOf("general") }
@@ -75,77 +79,50 @@ fun ChatScreen(
 
     val postTags = listOf("ملاحظة صيانة", "إصلاح عطل", "ترقية شبكة", "تنبيه ميداني", "تقرير راوتر")
 
-    val messages = remember {
-        mutableStateListOf(
-            CommunityMessage(
-                id = "1",
-                senderName = "مسؤول النظام (admin)",
-                senderRole = "مدير الشبكة",
-                text = "مرحباً بكم في مجتمع شبكتي! هنا يمكن لجميع الفنيين ومسؤولي الشبكات تبادل التنبيهات وحلول الأعطال وملاحظات الصيانة.",
-                channel = "general",
-                timestamp = "09:30"
-            ),
-            CommunityMessage(
-                id = "2",
-                senderName = "مهندس أحمد (tech01)",
-                senderRole = "فني شبكات",
-                text = "تم فحص واجهات السويتش الرئيسي في الطابق الثاني وجميع خطوط الـ Fiber تعمل بحالة ممتازة.",
-                channel = "general",
-                timestamp = "09:45"
-            ),
-            CommunityMessage(
-                id = "3",
-                senderName = "مراقب الأنظمة الآلي",
-                senderRole = "نظام المراقبة",
-                text = "تنبيه: تم تسجيل دخول جهاز راوتر MikroTik بنجاح واستقرار فحص الـ Ping.",
-                channel = "alerts",
-                timestamp = "10:00",
-                isAlert = true
-            ),
-            CommunityMessage(
-                id = "4",
-                senderName = "فني الدعم (tech02)",
-                senderRole = "فني صيانة",
-                text = "يرجى من فنيي الصيانة مراجعة قناع الشبكة (Subnet) الجديدة قبل إجراء أي مسح إضافي.",
-                channel = "maintenance",
-                timestamp = "10:15"
-            )
-        )
+    // قائمة الرسائل (سيتم تحديثها من Firestore)
+    val messages = remember { mutableStateListOf<CommunityMessage>() }
+
+    // قائمة المنشورات (سيتم تحديثها من Firestore)
+    val communityPosts = remember { mutableStateListOf<NetworkCommunityPost>() }
+
+    // الاستماع للتغييرات في Firestore (الرسائل)
+    LaunchedEffect(selectedChannel) {
+        messages.clear()
+        db.collection("community_messages")
+            .whereEqualTo("channel", selectedChannel)
+            .orderBy("timestamp", Query.Direction.ASCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e("Firestore", "Listen failed", error)
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    val newMessages = snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(CommunityMessage::class.java)
+                    }
+                    messages.clear()
+                    messages.addAll(newMessages)
+                }
+            }
     }
 
-    val communityPosts = remember {
-        mutableStateListOf(
-            NetworkCommunityPost(
-                id = "p1",
-                author = "المهندس راضي العيزري",
-                role = "مسؤول هندسة الشبكات",
-                text = "تم ضبط إعدادات جدار الحماية (Firewall) وخاصية DHCP Snooping على سويتش التوزيع الرئيسي لمنع هجمات الـ Rogue DHCP تماماً.",
-                tag = "ترقية شبكة",
-                timestamp = "اليوم 09:15",
-                likesCount = 9,
-                isVerified = true
-            ),
-            NetworkCommunityPost(
-                id = "p2",
-                author = "فني الصيانة (tech01)",
-                role = "فني ميداني",
-                text = "ملاحظة ميدانية: تم استبدال رأس كابل الشبكة Cat6 الخاص بكاميرا البوابة الخارجية وجدول الـ Ping مستقر الآن 1ms دون فقدان حزم.",
-                tag = "ملاحظة صيانة",
-                timestamp = "اليوم 08:40",
-                likesCount = 5,
-                isVerified = true
-            ),
-            NetworkCommunityPost(
-                id = "p3",
-                author = "مسؤول المراقبة",
-                role = "مراقب الأنظمة",
-                text = "يرجى العلم بأنه سيتم إجراء إعادة تمهيد سريعة لواجهة ether2 بعد منتصف الليل لمدة دقيقة واحدة لفحص جودة الكابل.",
-                tag = "تنبيه ميداني",
-                timestamp = "أمس 18:20",
-                likesCount = 4,
-                isVerified = false
-            )
-        )
+    // الاستماع للتغييرات في Firestore (المنشورات)
+    LaunchedEffect(Unit) {
+        db.collection("community_posts")
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e("Firestore", "Listen failed", error)
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    val newPosts = snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(NetworkCommunityPost::class.java)
+                    }
+                    communityPosts.clear()
+                    communityPosts.addAll(newPosts)
+                }
+            }
     }
 
     val activeChannelMessages = messages.filter { it.channel == selectedChannel }
@@ -418,21 +395,20 @@ fun ChatScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(56.dp) // <-- تم التعديل هنا (كان 42.dp)
+                        .height(56.dp)
                 )
 
                 IconButton(
                     onClick = {
                         val txt = inputMessage.trim()
                         if (txt.isNotBlank()) {
-                            messages.add(
-                                CommunityMessage(
-                                    senderName = session.username,
-                                    senderRole = if (session.role == UserRole.ADMIN) "مدير" else "فني",
-                                    text = txt,
-                                    channel = selectedChannel
-                                )
+                            val newMessage = CommunityMessage(
+                                senderName = session.username,
+                                senderRole = if (session.role == UserRole.ADMIN) "مدير" else "فني",
+                                text = txt,
+                                channel = selectedChannel
                             )
+                            db.collection("community_messages").add(newMessage)
                             inputMessage = ""
                             scope.launch {
                                 chatListState.animateScrollToItem(messages.size - 1)
@@ -441,7 +417,7 @@ fun ChatScreen(
                     },
                     enabled = inputMessage.isNotBlank(),
                     modifier = Modifier
-                        .size(56.dp) // <-- تم التعديل هنا (كان 42.dp)
+                        .size(56.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (inputMessage.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                 ) {
@@ -526,15 +502,13 @@ fun ChatScreen(
                                 onClick = {
                                     val txt = newPostContent.trim()
                                     if (txt.isNotBlank()) {
-                                        communityPosts.add(
-                                            0,
-                                            NetworkCommunityPost(
-                                                author = session.username,
-                                                role = if (session.role == UserRole.ADMIN) "مدير الشبكة" else "فني ميداني",
-                                                text = txt,
-                                                tag = selectedTag
-                                            )
+                                        val newPost = NetworkCommunityPost(
+                                            author = session.username,
+                                            role = if (session.role == UserRole.ADMIN) "مدير الشبكة" else "فني ميداني",
+                                            text = txt,
+                                            tag = selectedTag
                                         )
+                                        db.collection("community_posts").add(newPost)
                                         newPostContent = ""
                                         showAddPostForm = false
                                         scope.launch { postsListState.animateScrollToItem(0) }
@@ -639,7 +613,10 @@ fun ChatScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     IconButton(
-                                        onClick = { post.likesCount++ },
+                                        onClick = {
+                                            val updatedPost = post.copy(likesCount = post.likesCount + 1)
+                                            db.collection("community_posts").document(post.id).set(updatedPost)
+                                        },
                                         modifier = Modifier.size(24.dp)
                                     ) {
                                         Icon(
@@ -663,4 +640,4 @@ fun ChatScreen(
             }
         }
     }
-}
+} 
