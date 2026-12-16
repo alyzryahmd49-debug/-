@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <!-- Background Gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="45%" stop-color="#1E3A8A" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+
+    <!-- Node Glow -->
+    <radialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#1D4ED8" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="emeraldGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#059669" stop-opacity="0.2" />
+    </radialGradient>
+
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+
+  <!-- App Icon Squircle Base -->
+  <rect width="512" height="512" rx="118" fill="url(#bgGrad)" />
+
+  <!-- Subtle Outer Signal Concentric Arcs -->
+  <circle cx="256" cy="216" r="160" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-opacity="0.18" stroke-dasharray="8 8" />
+  <circle cx="256" cy="216" r="120" fill="none" stroke="#60A5FA" stroke-width="3" stroke-opacity="0.25" />
+  <circle cx="256" cy="216" r="80" fill="none" stroke="#93C5FD" stroke-width="3.5" stroke-opacity="0.35" />
+
+  <!-- Hexagonal / Mesh Connection Links -->
+  <!-- Center to Top Router -->
+  <line x1="256" y1="216" x2="256" y2="106" stroke="#93C5FD" stroke-width="8" stroke-linecap="round" />
+  <!-- Center to Top-Left Node -->
+  <line x1="256" y1="216" x2="148" y2="154" stroke="#60A5FA" stroke-width="7" stroke-linecap="round" />
+  <!-- Center to Top-Right Node -->
+  <line x1="256" y1="216" x2="364" y2="154" stroke="#60A5FA" stroke-width="7" stroke-linecap="round" />
+  <!-- Center to Bottom-Left Node -->
+  <line x1="256" y1="216" x2="148" y2="288" stroke="#34D399" stroke-width="7" stroke-linecap="round" />
+  <!-- Center to Bottom-Right Node -->
+  <line x1="256" y1="216" x2="364" y2="288" stroke="#34D399" stroke-width="7" stroke-linecap="round" />
+
+  <!-- Outer Ring Links (Perimeter Mesh) -->
+  <path d="M148 154 L256 106 L364 154 L364 288 L148 288 Z" fill="none" stroke="#60A5FA" stroke-width="4.5" stroke-opacity="0.5" stroke-linejoin="round" />
+
+  <!-- Peripheral Nodes -->
+  <!-- Top Node (Gateway / Internet) -->
+  <circle cx="256" cy="106" r="24" fill="#38BDF8" filter="url(#softGlow)" />
+  <circle cx="256" cy="106" r="14" fill="#FFFFFF" />
+
+  <!-- Top-Left Node (Server / Switch) -->
+  <circle cx="148" cy="154" r="20" fill="#60A5FA" />
+  <circle cx="148" cy="154" r="11" fill="#FFFFFF" />
+
+  <!-- Top-Right Node (Access Point) -->
+  <circle cx="364" cy="154" r="20" fill="#60A5FA" />
+  <circle cx="364" cy="154" r="11" fill="#FFFFFF" />
+
+  <!-- Bottom-Left Node (Endpoint Active) -->
+  <circle cx="148" cy="288" r="22" fill="#10B981" filter="url(#softGlow)" />
+  <circle cx="148" cy="288" r="12" fill="#FFFFFF" />
+
+  <!-- Bottom-Right Node (Endpoint Active) -->
+  <circle cx="364" cy="288" r="22" fill="#10B981" filter="url(#softGlow)" />
+  <circle cx="364" cy="288" r="12" fill="#FFFFFF" />
+
+  <!-- Central Core Switch/Router Node with Radiant Glow -->
+  <circle cx="256" cy="216" r="54" fill="url(#centerGlow)" />
+  <circle cx="256" cy="216" r="32" fill="#1E293B" stroke="#60A5FA" stroke-width="5" />
+  <circle cx="256" cy="216" r="16" fill="#38BDF8" />
+
+  <!-- Pulse Ripple around Core -->
+  <circle cx="256" cy="216" r="42" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-opacity="0.6" stroke-dasharray="4 4" />
+
+  <!-- Brand Typography: "شبكتي" in Stylized Modern Calligraphic Geometry -->
+  <g transform="translate(0, 350)">
+    <!-- Subtitle glow pill -->
+    <rect x="136" y="24" width="240" height="48" rx="24" fill="#0F172A" fill-opacity="0.75" stroke="#38BDF8" stroke-width="2" stroke-opacity="0.4" />
+    <text x="256" y="58" font-family="'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, sans-serif" font-size="30" font-weight="800" fill="#FFFFFF" text-anchor="middle" letter-spacing="2">
+      شـبـكـتـي
+    </text>
+    <!-- Subtitle indicator -->
+    <circle cx="170" cy="48" r="4" fill="#34D399" />
+    <circle cx="342" cy="48" r="4" fill="#38BDF8" />
+  </g>
+</svg>

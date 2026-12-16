@@ -1,0 +1,42 @@
+{
+  "devices": [],
+  "networkSettings": {
+    "networkName": "MikroTik-Network",
+    "gatewayIp": "192.168.88.1",
+    "subnetMask": "255.255.255.0",
+    "dnsPrimary": "192.168.88.1",
+    "dhcpEnabled": true,
+    "dhcpRange": "192.168.88.10 - 192.168.88.254",
+    "siteLat": 31.9539,
+    "siteLng": 35.9106
+  },
+  "approvalRequests": [],
+  "activities": [
+    {
+      "id": "act-init",
+      "deviceName": "MikroTik RouterOS",
+      "description": "النظام جاهز للاتصال براوتر MikroTik. يرجى إدخال بيانات الاتصال في شاشة الإعدادات.",
+      "timeAgo": "الآن",
+      "severity": "normal"
+    }
+  ],
+  "users": {
+    "admin": {
+      "username": "admin",
+      "role": "admin",
+      "password": "123456"
+    },
+    "tech01": {
+      "username": "tech01",
+      "role": "technician",
+      "password": "123456"
+    }
+  },
+  "mikrotik": {
+    "routerIp": "",
+    "port": 8728,
+    "username": "admin",
+    "configured": false,
+    "deviceCoordinates": {}
+  }
+}

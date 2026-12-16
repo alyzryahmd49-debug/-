@@ -1,0 +1,6 @@
+{
+  "name": "شبكتي — إدارة الشبكة المحلية",
+  "description": "تطبيق إدارة ومراقبة الشبكة المحلية (LAN) مع شاشة الدخول، لوحة الحالة، قائمة الأجهزة، والخريطة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
