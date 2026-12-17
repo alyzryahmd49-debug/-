@@ -16,6 +16,7 @@ object LocalStorage {
     private const val KEY_ALERTS_ENABLED = "alerts_enabled"
     private const val PREF_PREFIX_PASS = "user_pass_"
     private const val KEY_DEVICE_ID = "device_id"
+    private const val KEY_NETWORK_FINGERPRINT = "network_fingerprint"
 
     fun loadDevices(context: Context): List<NetworkDevice> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -265,7 +266,6 @@ object LocalStorage {
             .apply()
     }
 
-    // معرف فريد لكل جهاز (UUID)
     fun getDeviceId(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         var deviceId = prefs.getString(KEY_DEVICE_ID, null)
@@ -274,5 +274,20 @@ object LocalStorage {
             prefs.edit().putString(KEY_DEVICE_ID, deviceId).apply()
         }
         return deviceId
+    }
+
+    // ==========================================
+    // بصمة الشبكة الحالية (لتمييز الشبكات)
+    // ==========================================
+    fun saveNetworkFingerprint(context: Context, fingerprint: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_NETWORK_FINGERPRINT, fingerprint)
+            .apply()
+    }
+
+    fun getNetworkFingerprint(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_NETWORK_FINGERPRINT, "") ?: ""
     }
 } 
