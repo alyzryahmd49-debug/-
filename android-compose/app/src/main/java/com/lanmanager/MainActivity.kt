@@ -84,6 +84,7 @@ fun LanManagerApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val db = remember { FirebaseFirestore.getInstance() }
+    val deviceId = remember { LocalStorage.getDeviceId(context) }
 
     var session by remember { mutableStateOf<UserSession?>(null) }
     var selectedTab by remember { mutableStateOf(BottomTab.HOME) }
@@ -95,11 +96,11 @@ fun LanManagerApp(
     var isScanning by remember { mutableStateOf(false) }
     var isSyncingMikroTik by remember { mutableStateOf(false) }
 
-    // قراءة displayName من Firestore لتحديث الاسم في الشريط العلوي
     var currentDisplayName by remember { mutableStateOf(session?.username ?: "") }
-    LaunchedEffect(session?.username) {
+    LaunchedEffect(session?.username, deviceId) {
         session?.let { s ->
-            db.collection("users").document(s.username).get()
+            val userId = "${s.username}_$deviceId"
+            db.collection("users").document(userId).get()
                 .addOnSuccessListener { doc ->
                     currentDisplayName = doc.getString("displayName") ?: s.username
                 }
