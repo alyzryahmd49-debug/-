@@ -349,6 +349,8 @@ fun LanManagerApp(
                                         val info = LanScanner.detectLocalSubnet(context)
                                         val detected = LanScanner.scanRealLocalSubnet(context)
                                         if (info != null) {
+                                            // حفظ بصمة الشبكة الحالية
+                                            LocalStorage.saveNetworkFingerprint(context, "${info.subnetPrefix}_${info.gatewayIp ?: ""}")
                                             if (isAdmin && info.gatewayIp != null) {
                                                 updateSettings(networkSettings.copy(gatewayIp = info.gatewayIp, dnsPrimary = info.dnsIp ?: networkSettings.dnsPrimary))
                                             }
@@ -356,7 +358,7 @@ fun LanManagerApp(
                                             val newOnes = detected.filter { it.ipAddress !in existingIps }
                                             val refreshed = devices.map { existing ->
                                                 val hit = detected.find { it.ipAddress == existing.ipAddress }
-                                                if (hit != null) existing.copy(status = DeviceStatus.ONLINE) else existing
+                                                if (hit != null) existing.copy(status = DeviceStatus.ONLINE) else existing.copy(status = DeviceStatus.ABNORMAL)
                                             }
                                             updateDevices(newOnes + refreshed)
                                             subnetStatusText = "الشبكة ${info.subnetPrefix}.0/24 · تم رصد ${detected.size} أجهزة نشطة"
@@ -394,20 +396,26 @@ fun LanManagerApp(
                                     if (isMikroTikConfigured) syncMikroTik()
                                     else scope.launch {
                                         isScanning = true
+                                        val info = LanScanner.detectLocalSubnet(context)
                                         val detected = LanScanner.scanRealLocalSubnet(context)
-                                        if (detected.isNotEmpty()) {
+                                        if (info != null) {
+                                            LocalStorage.saveNetworkFingerprint(context, "${info.subnetPrefix}_${info.gatewayIp ?: ""}")
                                             val existingIps = devices.map { it.ipAddress }.toSet()
                                             val newOnes = detected.filter { it.ipAddress !in existingIps }
                                             val refreshed = devices.map { existing ->
                                                 val hit = detected.find { it.ipAddress == existing.ipAddress }
-                                                if (hit != null) existing.copy(status = DeviceStatus.ONLINE) else existing
+                                                if (hit != null) existing.copy(status = DeviceStatus.ONLINE) else existing.copy(status = DeviceStatus.ABNORMAL)
                                             }
                                             updateDevices(newOnes + refreshed)
                                         }
                                         isScanning = false
                                     }
                                 },
-                                onNavigateSettings = { selectedTab = BottomTab.SETTINGS }
+                                onNavigateSettings = { selectedTab = BottomTab.SETTINGS },
+                                onClearDevices = {
+                                    updateDevices(emptyList())
+                                    focusedDeviceId = ""
+                                }
                             )
 
                             BottomTab.MAP -> MapScreen(
