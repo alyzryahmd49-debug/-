@@ -21,11 +21,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.lanmanager.data.LocalStorage
 import com.lanmanager.model.UserRole
 import com.lanmanager.model.UserSession
 import kotlinx.coroutines.launch
@@ -40,7 +42,8 @@ data class CommunityMessage(
     val text: String = "",
     val channel: String = "general",
     val timestamp: String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
-    val isAlert: Boolean = false
+    val isAlert: Boolean = false,
+    val senderId: String = ""
 )
 
 data class NetworkCommunityPost(
@@ -58,15 +61,17 @@ data class NetworkCommunityPost(
 fun ChatScreen(
     session: UserSession
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val chatListState = rememberLazyListState()
     val postsListState = rememberLazyListState()
     val db = remember { FirebaseFirestore.getInstance() }
+    val deviceId = remember { LocalStorage.getDeviceId(context) }
+    val userId = "${session.username}_$deviceId"
 
     var currentDisplayName by remember { mutableStateOf(session.username) }
-
-    LaunchedEffect(session.username) {
-        db.collection("users").document(session.username).get()
+    LaunchedEffect(userId) {
+        db.collection("users").document(userId).get()
             .addOnSuccessListener { doc ->
                 currentDisplayName = doc.getString("displayName") ?: session.username
             }
@@ -102,10 +107,7 @@ fun ChatScreen(
             .whereEqualTo("channel", selectedChannel)
             .orderBy("timestamp", Query.Direction.ASCENDING)
             .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    Log.e("Firestore", "Listen failed", error)
-                    return@addSnapshotListener
-                }
+                if (error != null) { Log.e("Firestore", "Listen failed", error); return@addSnapshotListener }
                 if (snapshot != null) {
                     val newMessages = snapshot.documents.mapNotNull { doc ->
                         doc.toObject(CommunityMessage::class.java)?.copy(id = doc.id)
@@ -120,10 +122,7 @@ fun ChatScreen(
         db.collection("community_posts")
             .orderBy("timestamp", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    Log.e("Firestore", "Listen failed", error)
-                    return@addSnapshotListener
-                }
+                if (error != null) { Log.e("Firestore", "Listen failed", error); return@addSnapshotListener }
                 if (snapshot != null) {
                     val newPosts = snapshot.documents.mapNotNull { doc ->
                         doc.toObject(NetworkCommunityPost::class.java)?.copy(id = doc.id)
@@ -137,46 +136,20 @@ fun ChatScreen(
     val activeChannelMessages = messages.filter { it.channel == selectedChannel }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(10.dp),
+        modifier = Modifier.fillMaxSize().padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (activeTab == 0) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    modifier = Modifier.weight(1f).clickable { activeTab = 0 }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 7.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Surface(shape = RoundedCornerShape(9.dp), color = if (activeTab == 0) MaterialTheme.colorScheme.primary else Color.Transparent, modifier = Modifier.weight(1f).clickable { activeTab = 0 }) {
+                    Row(modifier = Modifier.padding(vertical = 7.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Forum, contentDescription = null, tint = if (activeTab == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("محادثات وقنوات المجتمع", fontWeight = if (activeTab == 0) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.labelMedium, color = if (activeTab == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (activeTab == 1) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    modifier = Modifier.weight(1f).clickable { activeTab = 1 }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 7.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Surface(shape = RoundedCornerShape(9.dp), color = if (activeTab == 1) MaterialTheme.colorScheme.primary else Color.Transparent, modifier = Modifier.weight(1f).clickable { activeTab = 1 }) {
+                    Row(modifier = Modifier.padding(vertical = 7.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Campaign, contentDescription = null, tint = if (activeTab == 1) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("منشورات وملاحظات الصيانة", fontWeight = if (activeTab == 1) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.labelMedium, color = if (activeTab == 1) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -186,17 +159,8 @@ fun ChatScreen(
         }
 
         if (activeTab == 0) {
-            Card(
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+            Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF10B981)))
                         Text("تواصل مجتمع الشبكات الموحد (Subnets Interconnect)", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall)
@@ -207,15 +171,11 @@ fun ChatScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 channels.forEach { (id, name) ->
                     val isSelected = selectedChannel == id
                     FilterChip(
-                        selected = isSelected,
-                        onClick = { selectedChannel = id },
+                        selected = isSelected, onClick = { selectedChannel = id },
                         label = { Text(name, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.labelSmall) },
                         leadingIcon = {
                             if (id == "general") Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -227,18 +187,10 @@ fun ChatScreen(
                 }
             }
 
-            LazyColumn(
-                state = chatListState,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            LazyColumn(state = chatListState, modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(activeChannelMessages, key = { it.id }) { msg ->
-                    val isSelf = msg.senderName.trim().equals(currentDisplayName.trim(), ignoreCase = true)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start,
-                        verticalAlignment = Alignment.Bottom
-                    ) {
+                    val isSelf = msg.senderId == deviceId
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
                         if (isSelf) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = { editingMessage = msg; editingText = msg.text }, modifier = Modifier.size(28.dp)) {
@@ -249,86 +201,45 @@ fun ChatScreen(
                                 }
                             }
                         }
-
                         Card(
-                            shape = RoundedCornerShape(
-                                topStart = 12.dp, topEnd = 12.dp,
-                                bottomStart = if (isSelf) 12.dp else 2.dp,
-                                bottomEnd = if (isSelf) 2.dp else 12.dp
-                            ),
+                            shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = if (isSelf) 12.dp else 2.dp, bottomEnd = if (isSelf) 2.dp else 12.dp),
                             colors = CardDefaults.cardColors(containerColor = if (isSelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface),
                             border = if (!isSelf) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
                             modifier = Modifier.widthIn(max = 280.dp)
                         ) {
                             Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            text = if (isSelf) "أنت" else msg.senderName,
-                                            fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall,
-                                            color = if (isSelf) Color.White.copy(alpha = 0.95f) else MaterialTheme.colorScheme.primary,
-                                            fontSize = 11.sp
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = if (isSelf) Color.White.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant
-                                        ) {
-                                            Text(
-                                                text = msg.senderRole, style = MaterialTheme.typography.labelSmall,
-                                                color = if (isSelf) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 9.5.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                            )
+                                        Text(text = if (isSelf) "أنت" else msg.senderName, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall, color = if (isSelf) Color.White.copy(alpha = 0.95f) else MaterialTheme.colorScheme.primary, fontSize = 11.sp)
+                                        Surface(shape = RoundedCornerShape(4.dp), color = if (isSelf) Color.White.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant) {
+                                            Text(text = msg.senderRole, style = MaterialTheme.typography.labelSmall, color = if (isSelf) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 9.5.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
                                         }
                                     }
                                     Text(msg.timestamp, style = MaterialTheme.typography.labelSmall, color = if (isSelf) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                                 }
-
-                                Text(
-                                    text = msg.text,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 16.sp),
-                                    color = if (isSelf) Color.White else MaterialTheme.colorScheme.onSurface
-                                )
+                                Text(text = msg.text, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 16.sp), color = if (isSelf) Color.White else MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 val quickTexts = listOf("⚠️ تنبيه صيانة", "✅ تم حل المشكلة", "📶 جودة الإشارة ممتازة", "🔄 جارٍ إعادة تشغيل الراوتر")
                 quickTexts.forEach { text ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.clickable { inputMessage = text }
-                    ) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.clickable { inputMessage = text }) {
                         Text(text, style = MaterialTheme.typography.labelSmall, fontSize = 10.5.sp, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(
-                    value = inputMessage,
-                    onValueChange = { inputMessage = it },
+                    value = inputMessage, onValueChange = { inputMessage = it },
                     placeholder = { Text("اكتب رسالة إلى $selectedChannel...", fontSize = 11.5.sp) },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).height(56.dp)
+                    singleLine = true, textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f).height(56.dp)
                 )
-
                 IconButton(
                     onClick = {
                         val txt = inputMessage.trim()
@@ -336,8 +247,7 @@ fun ChatScreen(
                             val newMessage = CommunityMessage(
                                 senderName = currentDisplayName,
                                 senderRole = if (session.role == UserRole.ADMIN) "مدير" else "فني",
-                                text = txt,
-                                channel = selectedChannel
+                                text = txt, channel = selectedChannel, senderId = deviceId
                             )
                             db.collection("community_messages").add(newMessage)
                             inputMessage = ""
@@ -351,12 +261,7 @@ fun ChatScreen(
                 }
             }
         } else {
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("سجل الملاحظات والمنشورات الميدانية (${communityPosts.size})", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
@@ -375,17 +280,7 @@ fun ChatScreen(
                                     FilterChip(selected = isSelected, onClick = { selectedTag = tag }, label = { Text(tag, fontSize = 10.5.sp) }, shape = RoundedCornerShape(6.dp))
                                 }
                             }
-
-                            OutlinedTextField(
-                                value = newPostContent,
-                                onValueChange = { newPostContent = it },
-                                placeholder = { Text("اكتب تفاصيل الملاحظة الميدانية...", fontSize = 11.5.sp) },
-                                maxLines = 3,
-                                textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
+                            OutlinedTextField(value = newPostContent, onValueChange = { newPostContent = it }, placeholder = { Text("اكتب تفاصيل الملاحظة الميدانية...", fontSize = 11.5.sp) }, maxLines = 3, textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth())
                             Button(
                                 onClick = {
                                     val txt = newPostContent.trim()
@@ -393,8 +288,7 @@ fun ChatScreen(
                                         val newPost = NetworkCommunityPost(
                                             author = currentDisplayName,
                                             role = if (session.role == UserRole.ADMIN) "مدير الشبكة" else "فني ميداني",
-                                            text = txt,
-                                            tag = selectedTag
+                                            text = txt, tag = selectedTag
                                         )
                                         db.collection("community_posts").add(newPost)
                                         newPostContent = ""
@@ -403,8 +297,7 @@ fun ChatScreen(
                                     }
                                 },
                                 enabled = newPostContent.isNotBlank(),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth().height(36.dp)
+                                shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().height(36.dp)
                             ) {
                                 Text("نشر الملاحظة للفريق الميداني", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
@@ -413,11 +306,7 @@ fun ChatScreen(
                 }
             }
 
-            LazyColumn(
-                state = postsListState,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            LazyColumn(state = postsListState, modifier = Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(communityPosts, key = { it.id }) { post ->
                     val isMyPost = post.author.trim().equals(currentDisplayName.trim(), ignoreCase = true)
                     Card(
@@ -429,10 +318,7 @@ fun ChatScreen(
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(
-                                        modifier = Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
+                                    Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
                                         Text(post.author.take(1), color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
                                     Column {
@@ -462,12 +348,9 @@ fun ChatScreen(
                             }
 
                             Text(post.text, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 16.5.sp))
-
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(post.timestamp, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 9.5.sp)
-
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     IconButton(
                                         onClick = {
@@ -492,9 +375,7 @@ fun ChatScreen(
         AlertDialog(
             onDismissRequest = { editingMessage = null },
             title = { Text("تعديل الرسالة", fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(value = editingText, onValueChange = { editingText = it }, label = { Text("نص الرسالة") }, modifier = Modifier.fillMaxWidth())
-            },
+            text = { OutlinedTextField(value = editingText, onValueChange = { editingText = it }, label = { Text("نص الرسالة") }, modifier = Modifier.fillMaxWidth()) },
             confirmButton = {
                 Button(onClick = {
                     val newText = editingText.trim()
