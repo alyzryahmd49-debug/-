@@ -11,7 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.firestore.FirebaseFirestore
+import com.lanmanager.data.LocalStorage
 import com.lanmanager.model.DeviceStatus
 import com.lanmanager.model.NetworkDevice
 import com.lanmanager.model.UserRole
@@ -47,6 +47,8 @@ fun ProfileScreen(
 ) {
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
+    val deviceId = remember { LocalStorage.getDeviceId(context) }
+    val userId = "${session.username}_$deviceId"
     val isAdmin = session.role == UserRole.ADMIN
 
     var displayName by remember { mutableStateOf(session.username) }
@@ -55,8 +57,8 @@ fun ProfileScreen(
     var myPostsCount by remember { mutableStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(session.username) {
-        db.collection("users").document(session.username).get()
+    LaunchedEffect(userId) {
+        db.collection("users").document(userId).get()
             .addOnSuccessListener { doc ->
                 if (doc.exists()) {
                     displayName = doc.getString("displayName") ?: session.username
@@ -67,9 +69,9 @@ fun ProfileScreen(
             .addOnFailureListener { e -> Log.e("Profile", "Load failed", e) }
     }
 
-    LaunchedEffect(session.username) {
+    LaunchedEffect(displayName) {
         db.collection("community_posts")
-            .whereEqualTo("author", session.username)
+            .whereEqualTo("author", displayName)
             .addSnapshotListener { snapshot, _ ->
                 myPostsCount = snapshot?.size() ?: 0
             }
@@ -84,12 +86,10 @@ fun ProfileScreen(
             bitmap.compress(Bitmap.CompressFormat.JPEG, 50, baos)
             val base64 = Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT)
             profileImageBase64 = base64
-            // تحديث الحقل فقط بدلاً من استبدال المستند بالكامل
-            db.collection("users").document(session.username)
+            db.collection("users").document(userId)
                 .update(mapOf("profileImageBase64" to base64))
-                .addOnFailureListener { e ->
-                    // إذا فشل update (لأن المستند غير موجود)، استخدم set مع كل الحقول
-                    db.collection("users").document(session.username)
+                .addOnFailureListener {
+                    db.collection("users").document(userId)
                         .set(mapOf(
                             "displayName" to displayName,
                             "bio" to userBio,
@@ -294,8 +294,7 @@ fun ProfileScreen(
                         if (tempName.isNotBlank()) {
                             displayName = tempName
                             userBio = tempBio
-                            // حفظ جميع الحقول
-                            db.collection("users").document(session.username)
+                            db.collection("users").document(userId)
                                 .set(mapOf(
                                     "displayName" to tempName,
                                     "bio" to tempBio,
