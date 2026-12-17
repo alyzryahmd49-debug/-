@@ -12,6 +12,10 @@ object LocalStorage {
     private const val KEY_REQUESTS = "requests_json"
     private const val KEY_SERVER_URL = "server_url"
     private const val KEY_MIKROTIK = "mikrotik_json"
+    private const val KEY_DARK_MODE = "dark_mode"
+    private const val KEY_ALERTS_ENABLED = "alerts_enabled"
+    private const val PREF_PREFIX_PASS = "user_pass_"
+    private const val KEY_DEVICE_ID = "device_id"
 
     fun loadDevices(context: Context): List<NetworkDevice> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -222,10 +226,6 @@ object LocalStorage {
             .apply()
     }
 
-    private const val KEY_DARK_MODE = "dark_mode"
-    private const val KEY_ALERTS_ENABLED = "alerts_enabled"
-    private const val PREF_PREFIX_PASS = "user_pass_"
-
     fun isDarkMode(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_DARK_MODE, false)
@@ -264,4 +264,15 @@ object LocalStorage {
             .putString(PREF_PREFIX_PASS + username.lowercase().trim(), newPass)
             .apply()
     }
-}
+
+    // معرف فريد لكل جهاز (UUID)
+    fun getDeviceId(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        var deviceId = prefs.getString(KEY_DEVICE_ID, null)
+        if (deviceId == null) {
+            deviceId = java.util.UUID.randomUUID().toString()
+            prefs.edit().putString(KEY_DEVICE_ID, deviceId).apply()
+        }
+        return deviceId
+    }
+} 
