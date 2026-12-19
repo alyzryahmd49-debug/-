@@ -31,10 +31,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap as GmsGoogleMap
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.compose.*
+import com.lanmanager.data.LocalStorage
 import com.lanmanager.model.DeviceStatus
 import com.lanmanager.model.NetworkDevice
 import com.lanmanager.ui.components.AppCard
@@ -46,6 +48,7 @@ import com.lanmanager.ui.theme.BrandTheme
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+@OptIn(MapsComposeExperimentalApi::class)
 @Composable
 fun MapScreen(
     devices: List<NetworkDevice>,
@@ -60,7 +63,14 @@ fun MapScreen(
     val scope = rememberCoroutineScope()
     val sem = BrandTheme.colors
     var showAllDevices by remember { mutableStateOf(true) }
-    var currentMapType by remember { mutableStateOf(MapType.SATELLITE) }
+    var currentMapType by remember {
+        val saved = LocalStorage.getMapType(context)
+        mutableStateOf(
+            runCatching { MapType.valueOf(saved) }
+                .getOrDefault(MapType.SATELLITE)
+                .let { if (it == MapType.NONE) MapType.SATELLITE else it }
+        )
+    }
 
     var hasLocationPermission by remember {
         mutableStateOf(
@@ -230,11 +240,14 @@ fun MapScreen(
                 ) {
                     FilledTonalButton(
                         onClick = {
-                            currentMapType = when (currentMapType) {
+                            val next = when (currentMapType) {
                                 MapType.SATELLITE -> MapType.HYBRID
-                                MapType.HYBRID -> MapType.NORMAL
+                                MapType.HYBRID -> MapType.TERRAIN
+                                MapType.TERRAIN -> MapType.NORMAL
                                 else -> MapType.SATELLITE
                             }
+                            currentMapType = next
+                            LocalStorage.saveMapType(context, next.name)
                         },
                         shape = RoundedCornerShape(9.dp),
                         contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
@@ -246,6 +259,7 @@ fun MapScreen(
                             text = when (currentMapType) {
                                 MapType.SATELLITE -> "قمر"
                                 MapType.HYBRID -> "هجين"
+                                MapType.TERRAIN -> "تضاريس"
                                 else -> "عادي"
                             },
                             fontSize = 11.sp,
@@ -349,19 +363,36 @@ fun MapScreen(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            GoogleMap(
-                modifier = Modifier.fillMaxSize(),
-                cameraPositionState = cameraPositionState,
-                properties = MapProperties(
+            val lockedMapProperties = remember(currentMapType, hasLocationPermission) {
+                MapProperties(
                     mapType = currentMapType,
-                    isBuildingEnabled = true,
+                    isBuildingEnabled = currentMapType == MapType.NORMAL,
+                    isIndoorEnabled = false,
                     isMyLocationEnabled = hasLocationPermission
-                ),
-                uiSettings = MapUiSettings(
+                )
+            }
+            val lockedMapUiSettings = remember(hasLocationPermission) {
+                MapUiSettings(
                     zoomControlsEnabled = true,
                     compassEnabled = true,
                     myLocationButtonEnabled = hasLocationPermission
-                ),
+                )
+            }
+            val gmsMapType = remember(currentMapType) {
+                when (currentMapType) {
+                    MapType.SATELLITE -> GmsGoogleMap.MAP_TYPE_SATELLITE
+                    MapType.HYBRID -> GmsGoogleMap.MAP_TYPE_HYBRID
+                    MapType.TERRAIN -> GmsGoogleMap.MAP_TYPE_TERRAIN
+                    else -> GmsGoogleMap.MAP_TYPE_NORMAL
+                }
+            }
+            val latestGmsMapType by rememberUpdatedState(gmsMapType)
+
+            GoogleMap(
+                modifier = Modifier.fillMaxSize(),
+                cameraPositionState = cameraPositionState,
+                properties = lockedMapProperties,
+                uiSettings = lockedMapUiSettings,
                 onMapClick = { latLng ->
                     if (focusedDevice != null) {
                         onUpdateDeviceLocation(focusedDevice.id, latLng.latitude, latLng.longitude)
@@ -372,6 +403,17 @@ fun MapScreen(
                     }
                 }
             ) {
+                MapEffect(gmsMapType) { googleMap ->
+                    if (googleMap.mapType != gmsMapType) {
+                        googleMap.mapType = gmsMapType
+                    }
+                    googleMap.setOnCameraIdleListener {
+                        if (googleMap.mapType != latestGmsMapType) {
+                            googleMap.mapType = latestGmsMapType
+                        }
+                    }
+                }
+
                 if (phoneLocation != null) {
                     Marker(
                         state = rememberMarkerState(position = phoneLocation!!),

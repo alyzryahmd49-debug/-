@@ -61,17 +61,30 @@ service cloud.firestore {
         && request.resource.data.channel in ['general', 'maintenance', 'alerts']
         && request.resource.data.createdAt is number;
 
-      // Only the author can edit, only text/edit metadata, and strictly within 2 hours of server time
-      allow update: if isSignedIn()
-        && resource.data.senderAuthUid == request.auth.uid
-        && request.resource.data.senderAuthUid == resource.data.senderAuthUid
-        && request.resource.data.senderId == resource.data.senderId
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'isEdited', 'editedAt'])
-        && (
-          ('createdAtServer' in resource.data && request.time <= resource.data.createdAtServer + duration.value(2, 'h'))
-          || (!('createdAtServer' in resource.data) && request.time.toMillis() <= resource.data.createdAt + 7200000)
-        );
+      // Only the author can edit within 2 hours; recipients can only append their own delivery/read receipt
+      allow update: if isSignedIn() && (
+        (
+          resource.data.senderAuthUid == request.auth.uid
+          && request.resource.data.senderAuthUid == resource.data.senderAuthUid
+          && request.resource.data.senderId == resource.data.senderId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'isEdited', 'editedAt'])
+          && (
+            ('createdAtServer' in resource.data && request.time <= resource.data.createdAtServer + duration.value(2, 'h'))
+            || (!('createdAtServer' in resource.data) && request.time.toMillis() <= resource.data.createdAt + 7200000)
+          )
+        )
+        || (
+          resource.data.get('senderAuthUid', '') != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveredTo', 'readBy'])
+          && request.resource.data.get('deliveredTo', []) is list
+          && request.resource.data.get('readBy', []) is list
+          && request.resource.data.get('deliveredTo', []).hasAll(resource.data.get('deliveredTo', []))
+          && request.resource.data.get('readBy', []).hasAll(resource.data.get('readBy', []))
+          && request.resource.data.get('deliveredTo', []).removeAll(resource.data.get('deliveredTo', [])).hasOnly([request.auth.uid])
+          && request.resource.data.get('readBy', []).removeAll(resource.data.get('readBy', [])).hasOnly([request.auth.uid])
+        )
+      );
 
       allow delete: if isSignedIn() && resource.data.senderAuthUid == request.auth.uid;
     }

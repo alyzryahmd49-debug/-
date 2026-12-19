@@ -116,14 +116,24 @@ object StableIdentity {
         val stableId = getStableUserId(context, username)
         val legacyId = getLegacyUserId(context, username)
         val androidId = getStableDeviceId(context)
+        val localName = LocalStorage.getDisplayName(context, username)
+        val localBio = LocalStorage.getUserBio(context, username)
 
         val stableRef = db.collection("users").document(stableId)
         stableRef.get()
             .addOnSuccessListener { stableDoc ->
                 if (stableDoc != null && stableDoc.exists()) {
-                    val dName = stableDoc.getString("displayName") ?: username
-                    val bio = stableDoc.getString("bio").orEmpty()
+                    val remoteName = stableDoc.getString("displayName")?.takeIf { it.isNotBlank() }
+                    val dName = remoteName ?: localName ?: username
+                    val remoteBio = stableDoc.getString("bio")
+                    val bio = remoteBio ?: localBio
                     val avatar = stableDoc.getString("profileImageBase64")
+                    if (remoteName != null) {
+                        LocalStorage.saveDisplayName(context, username, remoteName)
+                    }
+                    if (remoteBio != null) {
+                        LocalStorage.saveUserBio(context, username, remoteBio)
+                    }
                     val updates = hashMapOf<String, Any>(
                         "isOnline" to true,
                         "lastSeenAt" to System.currentTimeMillis(),
@@ -137,9 +147,13 @@ object StableIdentity {
                     // Check if user already had a legacy profile before upgrade so we preserve it
                     db.collection("users").document(legacyId).get()
                         .addOnSuccessListener { legacyDoc ->
-                            val dName = legacyDoc?.getString("displayName") ?: username
-                            val bio = legacyDoc?.getString("bio").orEmpty()
+                            val dName = legacyDoc?.getString("displayName")?.takeIf { it.isNotBlank() }
+                                ?: localName
+                                ?: username
+                            val bio = legacyDoc?.getString("bio") ?: localBio
                             val avatar = legacyDoc?.getString("profileImageBase64")
+                            LocalStorage.saveDisplayName(context, username, dName)
+                            LocalStorage.saveUserBio(context, username, bio)
                             val payload = hashMapOf<String, Any?>(
                                 "displayName" to dName,
                                 "bio" to bio,
@@ -155,22 +169,12 @@ object StableIdentity {
                             onLoaded(dName, bio, avatar)
                         }
                         .addOnFailureListener {
-                            val payload = hashMapOf<String, Any?>(
-                                "displayName" to username,
-                                "bio" to "",
-                                "isOnline" to true,
-                                "lastSeenAt" to System.currentTimeMillis(),
-                                "updatedAt" to FieldValue.serverTimestamp(),
-                                "legacyUserIds" to listOf(legacyId)
-                            )
-                            if (!authUid.isNullOrBlank()) payload["ownerUid"] = authUid
-                            runCatching { stableRef.set(payload, SetOptions.merge()) }
-                            onLoaded(username, "", null)
+                            onLoaded(localName ?: username, localBio, null)
                         }
                 }
             }
             .addOnFailureListener {
-                onLoaded(username, "", null)
+                onLoaded(localName ?: username, localBio, null)
             }
     }
 }

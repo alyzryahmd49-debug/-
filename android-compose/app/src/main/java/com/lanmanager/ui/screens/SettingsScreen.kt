@@ -57,7 +57,8 @@ fun SettingsScreen(
     onDevicesUpdated: (List<NetworkDevice>) -> Unit,
     onLogout: () -> Unit,
     licenseStatus: LicenseStatus? = null,
-    onRefreshLicense: () -> Unit = {}
+    onRefreshLicense: () -> Unit = {},
+    displayName: String = session.username
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -149,8 +150,9 @@ fun SettingsScreen(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
+                    val shownName = displayName.ifBlank { session.username }
                     Text(
-                        text = session.username.take(2).uppercase(),
+                        text = shownName.trim().take(2).uppercase(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -162,7 +164,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = session.username,
+                        text = displayName.ifBlank { session.username },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,

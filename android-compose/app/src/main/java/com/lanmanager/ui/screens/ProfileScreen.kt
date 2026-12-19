@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.lanmanager.data.LocalStorage
 import com.lanmanager.data.StableIdentity
 import com.lanmanager.model.DeviceStatus
 import com.lanmanager.model.NetworkDevice
@@ -51,7 +52,9 @@ import com.lanmanager.utils.MediaUtils
 fun ProfileScreen(
     session: UserSession,
     devices: List<NetworkDevice>,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    initialDisplayName: String = "",
+    onDisplayNameChanged: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
@@ -60,8 +63,17 @@ fun ProfileScreen(
     var authUid by remember { mutableStateOf(StableIdentity.getCurrentAuthUid()) }
     val isAdmin = session.role == UserRole.ADMIN
 
-    var displayName by remember { mutableStateOf(session.username) }
-    var userBio by remember { mutableStateOf("") }
+    var displayName by remember(session.username) {
+        mutableStateOf(
+            initialDisplayName.ifBlank {
+                LocalStorage.getDisplayName(context, session.username) ?: session.username
+            }
+        )
+    }
+    var userBio by remember(session.username) {
+        mutableStateOf(LocalStorage.getUserBio(context, session.username))
+    }
+    var hasLocalProfileEdit by remember(session.username) { mutableStateOf(false) }
     var profileImageBase64 by remember { mutableStateOf<String?>(null) }
     var myPostsCount by remember { mutableStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -75,8 +87,13 @@ fun ProfileScreen(
                 username = session.username,
                 authUid = uid
             ) { dName, bio, avatar ->
-                displayName = dName
-                userBio = bio
+                if (!hasLocalProfileEdit && dName.isNotBlank()) {
+                    displayName = dName
+                    onDisplayNameChanged(dName)
+                }
+                if (!hasLocalProfileEdit) {
+                    userBio = bio
+                }
                 profileImageBase64 = avatar
             }
         }
@@ -384,18 +401,29 @@ fun ProfileScreen(
                 Button(
                     shape = RoundedCornerShape(10.dp),
                     onClick = {
-                        if (tempName.isNotBlank()) {
-                            displayName = tempName
-                            userBio = tempBio
-                            val payload = hashMapOf<String, Any?>(
-                                "displayName" to tempName,
-                                "bio" to tempBio,
-                                "profileImageBase64" to profileImageBase64,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                            authUid?.let { payload["ownerUid"] = it }
-                            db.collection("users").document(userId)
-                                .set(payload, SetOptions.merge())
+                        val cleanName = tempName.trim()
+                        val cleanBio = tempBio.trim()
+                        if (cleanName.isNotBlank()) {
+                            hasLocalProfileEdit = true
+                            displayName = cleanName
+                            userBio = cleanBio
+                            LocalStorage.saveDisplayName(context, session.username, cleanName)
+                            LocalStorage.saveUserBio(context, session.username, cleanBio)
+                            onDisplayNameChanged(cleanName)
+                            StableIdentity.ensureFirebaseAuth { uid ->
+                                if (!uid.isNullOrBlank()) authUid = uid
+                                val payload = hashMapOf<String, Any?>(
+                                    "displayName" to cleanName,
+                                    "bio" to cleanBio,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                                (uid ?: authUid)?.let { payload["ownerUid"] = it }
+                                db.collection("users").document(userId)
+                                    .set(payload, SetOptions.merge())
+                                    .addOnFailureListener { e ->
+                                        Log.e("Profile", "Name/bio save failed", e)
+                                    }
+                            }
                         }
                         showEditProfileDialog = false
                     }

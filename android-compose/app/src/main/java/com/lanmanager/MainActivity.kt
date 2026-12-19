@@ -150,6 +150,8 @@ fun LanManagerApp(
             currentAvatarBase64 = null
             onDispose { }
         } else {
+            val cachedName = LocalStorage.getDisplayName(context, s.username)
+            currentDisplayName = cachedName ?: s.username
             val stableUserId = StableIdentity.getStableUserId(context, s.username)
             LocalStorage.saveActiveUserIdentity(context, s.username, stableUserId)
             StableIdentity.ensureAndMigrateProfile(
@@ -158,7 +160,10 @@ fun LanManagerApp(
                 username = s.username,
                 authUid = currentAuthUid
             ) { dName, _, avatar ->
-                if (dName.isNotBlank()) currentDisplayName = dName
+                if (dName.isNotBlank()) {
+                    currentDisplayName = dName
+                    LocalStorage.saveDisplayName(context, s.username, dName)
+                }
                 if (avatar != null) currentAvatarBase64 = avatar
             }
             ShabakatiMessagingService.syncCurrentToken(context, stableUserId)
@@ -166,24 +171,29 @@ fun LanManagerApp(
             val reg = db.collection("users").document(stableUserId)
                 .addSnapshotListener { doc, _ ->
                     if (doc != null && doc.exists()) {
-                        currentDisplayName = doc.getString("displayName") ?: s.username
+                        val remoteName = doc.getString("displayName")?.takeIf { it.isNotBlank() }
+                        if (remoteName != null) {
+                            currentDisplayName = remoteName
+                            LocalStorage.saveDisplayName(context, s.username, remoteName)
+                        } else if (currentDisplayName.isBlank()) {
+                            currentDisplayName = LocalStorage.getDisplayName(context, s.username) ?: s.username
+                        }
                         currentAvatarBase64 = doc.getString("profileImageBase64")
                     } else if (currentDisplayName.isBlank()) {
-                        currentDisplayName = s.username
+                        currentDisplayName = LocalStorage.getDisplayName(context, s.username) ?: s.username
                     }
                 }
             onDispose { reg.remove() }
         }
     }
 
-    // Keep online/lastSeen presence updated while user is logged in
-    LaunchedEffect(session?.username, androidDeviceId, currentDisplayName, currentAuthUid) {
+    // Keep online/lastSeen presence updated while user is logged in (never overwrite displayName!)
+    LaunchedEffect(session?.username, androidDeviceId, currentAuthUid) {
         val s = session ?: return@LaunchedEffect
         val stableUserId = StableIdentity.getStableUserId(context, s.username)
         while (true) {
             runCatching {
                 val updates = hashMapOf<String, Any>(
-                    "displayName" to currentDisplayName.ifBlank { s.username },
                     "isOnline" to true,
                     "lastSeenAt" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -204,6 +214,7 @@ fun LanManagerApp(
             val myStableId = StableIdentity.getStableUserId(context, s.username)
             val myLegacyUserId = StableIdentity.getLegacyUserId(context, s.username)
             val seenMsgIds = mutableSetOf<String>()
+            val deliveryMarkedIds = mutableSetOf<String>()
             val seenPostIds = mutableSetOf<String>()
             var initialMsgLoad = true
             var initialPostLoad = true
@@ -226,6 +237,19 @@ fun LanManagerApp(
                             myLegacyDeviceId = deviceId,
                             myAndroidId = androidDeviceId
                         )
+
+                        // Mark incoming server-confirmed messages as delivered to this device
+                        val myUid = currentAuthUid
+                        if (!isSelf && !myUid.isNullOrBlank() && !doc.metadata.hasPendingWrites() && createdAt > 0L) {
+                            val deliveredList = (doc.get("deliveredTo") as? List<*>)
+                                ?.mapNotNull { it as? String }
+                                .orEmpty()
+                            if (myUid !in deliveredList && deliveryMarkedIds.add(doc.id)) {
+                                db.collection("community_messages").document(doc.id)
+                                    .update("deliveredTo", FieldValue.arrayUnion(myUid))
+                                    .addOnFailureListener { deliveryMarkedIds.remove(doc.id) }
+                            }
+                        }
 
                         if (initialMsgLoad) {
                             seenMsgIds.add(doc.id)
@@ -797,6 +821,7 @@ fun LanManagerApp(
 
                             BottomTab.CHAT -> ChatScreen(
                                 session = activeSession,
+                                initialDisplayName = currentDisplayName,
                                 onMarkCommunityRead = {
                                     unreadCommunityCount = 0
                                     LocalStorage.setUnreadCommunityCount(context, 0)
@@ -806,6 +831,11 @@ fun LanManagerApp(
                             BottomTab.PROFILE -> ProfileScreen(
                                 session = activeSession,
                                 devices = devices,
+                                initialDisplayName = currentDisplayName,
+                                onDisplayNameChanged = { newName ->
+                                    currentDisplayName = newName
+                                    LocalStorage.saveDisplayName(context, activeSession.username, newName)
+                                },
                                 onLogout = performLogout
                             )
 
@@ -835,7 +865,8 @@ fun LanManagerApp(
                                 onDevicesUpdated = { newDevices -> updateDevices(newDevices) },
                                 onLogout = performLogout,
                                 licenseStatus = licenseStatus,
-                                onRefreshLicense = { licenseStatus = LicenseManager.checkLicenseStatus(context) }
+                                onRefreshLicense = { licenseStatus = LicenseManager.checkLicenseStatus(context) },
+                                displayName = currentDisplayName
                             )
                         }
                     }

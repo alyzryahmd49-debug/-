@@ -413,4 +413,57 @@ object LocalStorage {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString("active_stable_user_id", null)
     }
+
+    // ==========================================
+    // حفظ الاسم الشخصي والنبذة محلياً لضمان الثبات حتى مع إعادة فتح التطبيق
+    // ==========================================
+    fun saveDisplayName(context: Context, username: String, displayName: String) {
+        val cleanKey = username.trim().lowercase()
+        val cleanName = displayName.trim()
+        if (cleanKey.isBlank() || cleanName.isBlank()) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("profile_display_name_$cleanKey", cleanName)
+            .apply()
+    }
+
+    fun getDisplayName(context: Context, username: String): String? {
+        val cleanKey = username.trim().lowercase()
+        if (cleanKey.isBlank()) return null
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("profile_display_name_$cleanKey", null)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveUserBio(context: Context, username: String, bio: String) {
+        val cleanKey = username.trim().lowercase()
+        if (cleanKey.isBlank()) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("profile_bio_$cleanKey", bio.trim())
+            .apply()
+    }
+
+    fun getUserBio(context: Context, username: String): String {
+        val cleanKey = username.trim().lowercase()
+        if (cleanKey.isBlank()) return ""
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("profile_bio_$cleanKey", "")
+            .orEmpty()
+    }
+
+    // ==========================================
+    // حفظ نوع الخريطة المختار بشكل دائم
+    // ==========================================
+    fun saveMapType(context: Context, mapTypeName: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("selected_map_type", mapTypeName)
+            .apply()
+    }
+
+    fun getMapType(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("selected_map_type", "SATELLITE") ?: "SATELLITE"
+    }
 } 

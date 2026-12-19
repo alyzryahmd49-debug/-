@@ -58,6 +58,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.SetOptions
 import com.lanmanager.data.LocalStorage
 import com.lanmanager.data.StableIdentity
@@ -99,8 +100,18 @@ data class CommunityMessage(
     val attachmentType: String? = null, // "image" | "audio" | "file"
     val attachmentName: String? = null,
     val attachmentBase64: String? = null,
-    val audioDurationSec: Int = 0
+    val audioDurationSec: Int = 0,
+    val hasPendingWrites: Boolean = false,
+    val deliveredTo: List<String> = emptyList(),
+    val readBy: List<String> = emptyList()
 )
+
+private enum class MessageDeliveryStatus {
+    NOT_SENT,   // Pending server write or failed (no checkmark)
+    SENT,       // Confirmed by Firestore server (1 checkmark)
+    DELIVERED,  // Reached recipient device (2 gray/white checkmarks)
+    READ        // Opened/read by recipient (2 blue checkmarks)
+}
 
 data class NetworkCommunityPost(
     val id: String = "",
@@ -173,7 +184,11 @@ private fun saveBase64AttachmentToDownloads(
     }
 }
 
-private fun docToCommunityMessage(id: String, map: Map<String, Any>?): CommunityMessage? {
+private fun docToCommunityMessage(
+    id: String,
+    map: Map<String, Any>?,
+    hasPendingWrites: Boolean = false
+): CommunityMessage? {
     if (map == null) return null
     return runCatching {
         CommunityMessage(
@@ -198,7 +213,10 @@ private fun docToCommunityMessage(id: String, map: Map<String, Any>?): Community
             attachmentType = map["attachmentType"] as? String,
             attachmentName = map["attachmentName"] as? String,
             attachmentBase64 = map["attachmentBase64"] as? String,
-            audioDurationSec = (map["audioDurationSec"] as? Number)?.toInt() ?: 0
+            audioDurationSec = (map["audioDurationSec"] as? Number)?.toInt() ?: 0,
+            hasPendingWrites = hasPendingWrites,
+            deliveredTo = (map["deliveredTo"] as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
+            readBy = (map["readBy"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
         )
     }.getOrNull()
 }
@@ -232,6 +250,7 @@ private fun docToCommunityPost(id: String, map: Map<String, Any>?): NetworkCommu
 @Composable
 fun ChatScreen(
     session: UserSession,
+    initialDisplayName: String = "",
     onMarkCommunityRead: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -249,7 +268,13 @@ fun ChatScreen(
         StableIdentity.ensureFirebaseAuth { uid -> currentAuthUid = uid }
     }
 
-    var currentDisplayName by remember { mutableStateOf(session.username) }
+    var currentDisplayName by remember(session.username) {
+        mutableStateOf(
+            initialDisplayName.ifBlank {
+                LocalStorage.getDisplayName(context, session.username) ?: session.username
+            }
+        )
+    }
     var currentAvatarBase64 by remember { mutableStateOf<String?>(null) }
 
     // Cache of public user profiles (displayName, avatar, online, lastSeen, typing)
@@ -328,8 +353,12 @@ fun ChatScreen(
                     )
                     usersMap[doc.id] = profile
                     if (doc.id == userId) {
-                        currentDisplayName = profile.displayName.ifBlank { session.username }
-                        currentAvatarBase64 = profile.profileImageBase64
+                        val remoteName = doc.getString("displayName")?.takeIf { it.isNotBlank() }
+                        if (remoteName != null) {
+                            currentDisplayName = remoteName
+                            LocalStorage.saveDisplayName(context, session.username, remoteName)
+                        }
+                        currentAvatarBase64 = doc.getString("profileImageBase64")
                     }
                 }
             }
@@ -337,12 +366,11 @@ fun ChatScreen(
         onDispose { reg.remove() }
     }
 
-    // Mark current user online while in chat screen & refresh heartbeat
-    LaunchedEffect(userId, currentDisplayName, currentAuthUid) {
+    // Mark current user online while in chat screen & refresh heartbeat (never overwrite displayName!)
+    LaunchedEffect(userId, currentAuthUid) {
         while (true) {
             runCatching {
                 val updates = hashMapOf<String, Any>(
-                    "displayName" to currentDisplayName,
                     "isOnline" to true,
                     "lastSeenAt" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -615,20 +643,27 @@ fun ChatScreen(
 
     val messages = remember { mutableStateListOf<CommunityMessage>() }
     val communityPosts = remember { mutableStateListOf<NetworkCommunityPost>() }
+    val failedMessageIds = remember { mutableStateMapOf<String, Boolean>() }
+    val readReceiptSentIds = remember { mutableSetOf<String>() }
+    val deliveredReceiptSentIds = remember { mutableSetOf<String>() }
 
-    // Subscribe to selected channel messages (no composite index needed — sort client-side by createdAt!)
+    // Subscribe to selected channel messages (MetadataChanges.INCLUDE gives real server ACK transition!)
     DisposableEffect(selectedChannel) {
         messages.clear()
         val reg = db.collection("community_messages")
             .whereEqualTo("channel", selectedChannel)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
                     Log.e("Firestore", "Messages listen failed", error)
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
                     val parsed = snapshot.documents.mapNotNull { doc ->
-                        val msg = docToCommunityMessage(doc.id, doc.data)
+                        val msg = docToCommunityMessage(
+                            id = doc.id,
+                            map = doc.data,
+                            hasPendingWrites = doc.metadata.hasPendingWrites()
+                        )
                         // Clean out old legacy test messages that had no createdAt timestamp
                         if (msg != null && msg.createdAt <= 0L) {
                             // Best-effort one-time cleanup of own legacy test docs only
@@ -697,6 +732,50 @@ fun ChatScreen(
         }
     }
 
+    // Mark visible incoming messages as delivered & read in Firebase (real receipts)
+    LaunchedEffect(activeChannelMessages.toList(), activeTab, selectedChannel, currentAuthUid) {
+        val myUid = currentAuthUid
+        if (myUid.isNullOrBlank()) return@LaunchedEffect
+        activeChannelMessages.forEach { msg ->
+            if (msg.hasPendingWrites || msg.id.isBlank()) return@forEach
+            val isSelf = StableIdentity.isOwnEntity(
+                entityAuthUid = msg.senderAuthUid,
+                entityStableUserId = msg.senderUserId,
+                entityLegacySenderId = msg.senderId,
+                entityAndroidId = msg.senderAndroidId,
+                myAuthUid = myUid,
+                myStableUserId = userId,
+                myLegacyUserId = legacyUserId,
+                myLegacyDeviceId = deviceId,
+                myAndroidId = androidDeviceId
+            )
+            if (isSelf) return@forEach
+
+            val needDelivered = myUid !in msg.deliveredTo
+            val needRead = activeTab == 0 && myUid !in msg.readBy
+            if (needRead && readReceiptSentIds.add(msg.id)) {
+                deliveredReceiptSentIds.add(msg.id)
+                db.collection("community_messages").document(msg.id)
+                    .update(
+                        mapOf(
+                            "deliveredTo" to FieldValue.arrayUnion(myUid),
+                            "readBy" to FieldValue.arrayUnion(myUid)
+                        )
+                    )
+                    .addOnFailureListener {
+                        readReceiptSentIds.remove(msg.id)
+                        deliveredReceiptSentIds.remove(msg.id)
+                    }
+            } else if (needDelivered && deliveredReceiptSentIds.add(msg.id)) {
+                db.collection("community_messages").document(msg.id)
+                    .update("deliveredTo", FieldValue.arrayUnion(myUid))
+                    .addOnFailureListener {
+                        deliveredReceiptSentIds.remove(msg.id)
+                    }
+            }
+        }
+    }
+
     // Active typing indicator for other users in current channel
     val nowMs = System.currentTimeMillis()
     val typingUser = usersMap.values.firstOrNull { profile ->
@@ -744,27 +823,32 @@ fun ChatScreen(
             "attachmentType" to att?.type,
             "attachmentName" to att?.name,
             "attachmentBase64" to att?.base64,
-            "audioDurationSec" to (att?.durationSec ?: 0)
+            "audioDurationSec" to (att?.durationSec ?: 0),
+            "deliveredTo" to emptyList<String>(),
+            "readBy" to emptyList<String>()
         )
 
         inputMessage = ""
         pendingChatAttachment = null
         replyingToMessage = null
 
+        val msgRef = db.collection("community_messages").document()
         runCatching {
-            db.collection("community_messages")
-                .add(payload)
+            msgRef.set(payload)
                 .addOnSuccessListener {
                     isSending = false
+                    failedMessageIds.remove(msgRef.id)
                     LocalStorage.saveLastReadChatAt(context, System.currentTimeMillis())
                 }
                 .addOnFailureListener { e ->
                     isSending = false
+                    failedMessageIds[msgRef.id] = true
                     Log.e("Firestore", "Send failed", e)
                     noticeBanner = "تعذر إرسال الرسالة، تحقق من الاتصال بالإنترنت"
                 }
         }.onFailure {
             isSending = false
+            failedMessageIds[msgRef.id] = true
             noticeBanner = "حدث خطأ أثناء الإرسال"
         }
     }
@@ -1106,9 +1190,20 @@ fun ChatScreen(
                                     }
                                 }
 
+                                val senderUid = msg.senderAuthUid.ifBlank { currentAuthUid.orEmpty() }
+                                val hasOtherRead = msg.readBy.any { it.isNotBlank() && it != senderUid && it != currentAuthUid }
+                                val hasOtherDelivered = msg.deliveredTo.any { it.isNotBlank() && it != senderUid && it != currentAuthUid }
+                                val deliveryStatus = when {
+                                    failedMessageIds[msg.id] == true || msg.hasPendingWrites -> MessageDeliveryStatus.NOT_SENT
+                                    hasOtherRead -> MessageDeliveryStatus.READ
+                                    hasOtherDelivered -> MessageDeliveryStatus.DELIVERED
+                                    else -> MessageDeliveryStatus.SENT
+                                }
+
                                 SwipeableMessageBubbleRow(
                                     msg = msg,
                                     isSelf = isSelf,
+                                    deliveryStatus = deliveryStatus,
                                     avatarBase64 = avatarB64,
                                     isSenderOnline = isUserOnline,
                                     isPlayingAudio = playingAudioId == msg.id,
@@ -2063,6 +2158,7 @@ private fun CircularAvatarBadge(
 private fun SwipeableMessageBubbleRow(
     msg: CommunityMessage,
     isSelf: Boolean,
+    deliveryStatus: MessageDeliveryStatus,
     avatarBase64: String?,
     isSenderOnline: Boolean,
     isPlayingAudio: Boolean,
@@ -2259,12 +2355,27 @@ private fun SwipeableMessageBubbleRow(
                                 )
                             }
                             if (isSelf) {
-                                Icon(
-                                    Icons.Default.DoneAll,
-                                    contentDescription = null,
-                                    tint = Color(0xFF7DD3FC),
-                                    modifier = Modifier.size(11.dp)
-                                )
+                                when (deliveryStatus) {
+                                    MessageDeliveryStatus.NOT_SENT -> { /* لم تُرسل بعد: بدون علامة صح */ }
+                                    MessageDeliveryStatus.SENT -> Icon(
+                                        Icons.Default.Done,
+                                        contentDescription = "تم الإرسال",
+                                        tint = Color.White.copy(alpha = 0.78f),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    MessageDeliveryStatus.DELIVERED -> Icon(
+                                        Icons.Default.DoneAll,
+                                        contentDescription = "تم الاستلام",
+                                        tint = Color.White.copy(alpha = 0.78f),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    MessageDeliveryStatus.READ -> Icon(
+                                        Icons.Default.DoneAll,
+                                        contentDescription = "تمت القراءة",
+                                        tint = Color(0xFF38BDF8),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
                             }
                         }
 
