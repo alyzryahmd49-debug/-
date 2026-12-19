@@ -31,15 +31,31 @@ import com.lanmanager.data.LocalStorage
 import com.lanmanager.model.*
 import com.lanmanager.network.LanScanner
 import com.lanmanager.network.MikroTikApi
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.content.ContextCompat
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.SetOptions
+import com.lanmanager.data.StableIdentity
 import com.lanmanager.ui.screens.*
 import com.lanmanager.ui.theme.LanManagerTheme
+import com.lanmanager.utils.MediaUtils
+import com.lanmanager.utils.NotificationHelper
+import com.lanmanager.utils.ShabakatiMessagingService
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class BottomTab(val label: String, val icon: ImageVector) {
@@ -97,13 +113,200 @@ fun LanManagerApp(
     var isSyncingMikroTik by remember { mutableStateOf(false) }
 
     var currentDisplayName by remember { mutableStateOf(session?.username ?: "") }
-    LaunchedEffect(session?.username, deviceId) {
-        session?.let { s ->
-            val userId = "${s.username}_$deviceId"
-            db.collection("users").document(userId).get()
-                .addOnSuccessListener { doc ->
-                    currentDisplayName = doc.getString("displayName") ?: s.username
+    var currentAvatarBase64 by remember { mutableStateOf<String?>(null) }
+    var unreadCommunityCount by remember { mutableStateOf(LocalStorage.getUnreadCommunityCount(context)) }
+    var currentAuthUid by remember { mutableStateOf(StableIdentity.getCurrentAuthUid()) }
+    val androidDeviceId = remember { StableIdentity.getStableDeviceId(context) }
+
+    // Create notification channel and request POST_NOTIFICATIONS on Android 13+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(Unit) {
+        NotificationHelper.ensureChannel(context)
+        StableIdentity.ensureFirebaseAuth { uid -> currentAuthUid = uid }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    // Live-listen to current user's stable profile (preserving legacy profile data if present) & sync FCM token
+    DisposableEffect(session?.username, androidDeviceId, currentAuthUid) {
+        val s = session
+        if (s == null) {
+            currentDisplayName = ""
+            currentAvatarBase64 = null
+            onDispose { }
+        } else {
+            val stableUserId = StableIdentity.getStableUserId(context, s.username)
+            LocalStorage.saveActiveUserIdentity(context, s.username, stableUserId)
+            StableIdentity.ensureAndMigrateProfile(
+                db = db,
+                context = context,
+                username = s.username,
+                authUid = currentAuthUid
+            ) { dName, _, avatar ->
+                if (dName.isNotBlank()) currentDisplayName = dName
+                if (avatar != null) currentAvatarBase64 = avatar
+            }
+            ShabakatiMessagingService.syncCurrentToken(context, stableUserId)
+
+            val reg = db.collection("users").document(stableUserId)
+                .addSnapshotListener { doc, _ ->
+                    if (doc != null && doc.exists()) {
+                        currentDisplayName = doc.getString("displayName") ?: s.username
+                        currentAvatarBase64 = doc.getString("profileImageBase64")
+                    } else if (currentDisplayName.isBlank()) {
+                        currentDisplayName = s.username
+                    }
                 }
+            onDispose { reg.remove() }
+        }
+    }
+
+    // Keep online/lastSeen presence updated while user is logged in
+    LaunchedEffect(session?.username, androidDeviceId, currentDisplayName, currentAuthUid) {
+        val s = session ?: return@LaunchedEffect
+        val stableUserId = StableIdentity.getStableUserId(context, s.username)
+        while (true) {
+            runCatching {
+                val updates = hashMapOf<String, Any>(
+                    "displayName" to currentDisplayName.ifBlank { s.username },
+                    "isOnline" to true,
+                    "lastSeenAt" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                currentAuthUid?.let { updates["ownerUid"] = it }
+                db.collection("users").document(stableUserId).set(updates, SetOptions.merge())
+            }
+            delay(60_000L)
+        }
+    }
+
+    // Listen globally for incoming community messages & posts (deduplicated with FCM!)
+    DisposableEffect(session?.username, deviceId, androidDeviceId, currentAuthUid) {
+        val s = session
+        if (s == null) {
+            onDispose { }
+        } else {
+            val myStableId = StableIdentity.getStableUserId(context, s.username)
+            val myLegacyUserId = StableIdentity.getLegacyUserId(context, s.username)
+            val seenMsgIds = mutableSetOf<String>()
+            val seenPostIds = mutableSetOf<String>()
+            var initialMsgLoad = true
+            var initialPostLoad = true
+
+            val msgReg = db.collection("community_messages")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    val lastRead = LocalStorage.getLastReadChatAt(context)
+                    var initialUnread = 0
+                    snapshot.documents.forEach { doc ->
+                        val createdAt = doc.getLong("createdAt") ?: 0L
+                        val isSelf = StableIdentity.isOwnEntity(
+                            entityAuthUid = doc.getString("senderAuthUid"),
+                            entityStableUserId = doc.getString("senderUserId"),
+                            entityLegacySenderId = doc.getString("senderId"),
+                            entityAndroidId = doc.getString("senderAndroidId"),
+                            myAuthUid = currentAuthUid,
+                            myStableUserId = myStableId,
+                            myLegacyUserId = myLegacyUserId,
+                            myLegacyDeviceId = deviceId,
+                            myAndroidId = androidDeviceId
+                        )
+
+                        if (initialMsgLoad) {
+                            seenMsgIds.add(doc.id)
+                            if (createdAt > 0L && createdAt > lastRead && !isSelf) {
+                                initialUnread++
+                            }
+                        } else if (seenMsgIds.add(doc.id) && createdAt > 0L && !isSelf) {
+                            val senderName = doc.getString("senderName") ?: "رسالة جديدة"
+                            val body = doc.getString("text")?.takeIf { it.isNotBlank() } ?: when (doc.getString("attachmentType")) {
+                                "image" -> "📷 أرسل صورة"
+                                "audio" -> "🎤 أرسل رسالة صوتية"
+                                "file" -> "📎 أرسل ملفاً مرفقاً"
+                                else -> "رسالة جديدة في مجتمع شبكتي"
+                            }
+                            if (selectedTab != BottomTab.CHAT) {
+                                unreadCommunityCount = LocalStorage.incrementUnreadCommunityCount(context)
+                            }
+                            NotificationHelper.showCommunityNotification(
+                                context = context,
+                                title = "شبكتي · $senderName",
+                                body = body,
+                                notificationId = ("msg_${doc.id}").hashCode(),
+                                dedupeId = "msg_${doc.id}"
+                            )
+                        }
+                    }
+                    if (initialMsgLoad) {
+                        initialMsgLoad = false
+                        if (selectedTab != BottomTab.CHAT && initialUnread > unreadCommunityCount) {
+                            unreadCommunityCount = initialUnread
+                            LocalStorage.setUnreadCommunityCount(context, initialUnread)
+                        }
+                    }
+                }
+
+            val postReg = db.collection("community_posts")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    val lastReadPost = LocalStorage.getLastReadPostAt(context)
+                    var initialUnreadPosts = 0
+                    snapshot.documents.forEach { doc ->
+                        val createdAt = doc.getLong("createdAt") ?: 0L
+                        val isSelf = StableIdentity.isOwnEntity(
+                            entityAuthUid = doc.getString("authorAuthUid"),
+                            entityStableUserId = doc.getString("authorUserId"),
+                            entityLegacySenderId = doc.getString("authorId"),
+                            entityAndroidId = doc.getString("authorAndroidId"),
+                            myAuthUid = currentAuthUid,
+                            myStableUserId = myStableId,
+                            myLegacyUserId = myLegacyUserId,
+                            myLegacyDeviceId = deviceId,
+                            myAndroidId = androidDeviceId
+                        )
+
+                        if (initialPostLoad) {
+                            seenPostIds.add(doc.id)
+                            if (createdAt > 0L && createdAt > lastReadPost && !isSelf) {
+                                initialUnreadPosts++
+                            }
+                        } else if (seenPostIds.add(doc.id) && createdAt > 0L && !isSelf) {
+                            val authorName = doc.getString("author") ?: "عضو الشبكة"
+                            val body = doc.getString("text")?.takeIf { it.isNotBlank() } ?: "منشور جديد في مجتمع شبكتي"
+                            if (selectedTab != BottomTab.CHAT) {
+                                unreadCommunityCount = LocalStorage.incrementUnreadCommunityCount(context)
+                            }
+                            NotificationHelper.showCommunityNotification(
+                                context = context,
+                                title = "منشور جديد · $authorName",
+                                body = body,
+                                notificationId = ("post_${doc.id}").hashCode(),
+                                dedupeId = "post_${doc.id}"
+                            )
+                        }
+                    }
+                    if (initialPostLoad) {
+                        initialPostLoad = false
+                        if (selectedTab != BottomTab.CHAT && initialUnreadPosts > 0 && unreadCommunityCount == 0) {
+                            unreadCommunityCount = initialUnreadPosts
+                            LocalStorage.setUnreadCommunityCount(context, initialUnreadPosts)
+                        }
+                    }
+                }
+
+            onDispose {
+                msgReg.remove()
+                postReg.remove()
+            }
         }
     }
 
@@ -197,6 +400,11 @@ fun LanManagerApp(
     }
 
     var licenseStatus by remember { mutableStateOf(LicenseManager.checkLicenseStatus(context)) }
+    LaunchedEffect(Unit) {
+        LicenseManager.syncWithServer(context) { updated ->
+            licenseStatus = updated
+        }
+    }
 
     if (!licenseStatus.isLicensed && !licenseStatus.isTrialActive) {
         Surface(color = MaterialTheme.colorScheme.background) {
@@ -263,14 +471,51 @@ fun LanManagerApp(
 
                         val isAdm = activeSession.role == UserRole.ADMIN
                         val chipColor = if (isAdm) Color(0xFF4F46E5) else Color(0xFFD97706)
+                        val topBarAvatarBitmap = remember(currentAvatarBase64) {
+                            MediaUtils.decodeBase64BitmapSafe(currentAvatarBase64)
+                        }
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = if (selectedTab == BottomTab.PROFILE) chipColor.copy(alpha = 0.22f) else chipColor.copy(alpha = 0.12f),
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { selectedTab = BottomTab.PROFILE }.padding(end = 2.dp)
+                            modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable { selectedTab = BottomTab.PROFILE }.padding(end = 2.dp)
                         ) {
-                            Row(modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(if (isAdm) Icons.Default.Shield else Icons.Default.Engineering, contentDescription = null, tint = chipColor, modifier = Modifier.size(14.dp))
-                                Text(currentDisplayName, style = MaterialTheme.typography.labelSmall, color = chipColor, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.padding(start = 4.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(chipColor.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (topBarAvatarBitmap != null) {
+                                        Image(
+                                            bitmap = topBarAvatarBitmap.asImageBitmap(),
+                                            contentDescription = currentDisplayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = currentDisplayName.trim().take(1).uppercase().ifBlank { "م" },
+                                            color = chipColor,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                                Text(
+                                    currentDisplayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = chipColor,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 86.dp)
+                                )
                             }
                         }
 
@@ -308,6 +553,18 @@ fun LanManagerApp(
                                     BadgedBox(badge = {
                                         if (tab == BottomTab.DEVICES && devices.isNotEmpty()) {
                                             Badge(containerColor = Color(0xFF0284C7), contentColor = Color.White) { Text("${devices.size}", fontWeight = FontWeight.Bold) }
+                                        } else if (tab == BottomTab.CHAT && unreadCommunityCount > 0) {
+                                            Badge(
+                                                containerColor = Color(0xFFEF4444),
+                                                contentColor = Color.White,
+                                                modifier = Modifier.height(14.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (unreadCommunityCount > 99) "99+" else "$unreadCommunityCount",
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
                                     }) {
                                         Icon(tab.icon, contentDescription = tab.label, modifier = Modifier.size(22.dp))
@@ -433,10 +690,23 @@ fun LanManagerApp(
                                 isMikroTikConfigured = isMikroTikConfigured, username = currentDisplayName
                             )
 
-                            BottomTab.CHAT -> ChatScreen(session = activeSession)
+                            BottomTab.CHAT -> ChatScreen(
+                                session = activeSession,
+                                onMarkCommunityRead = {
+                                    unreadCommunityCount = 0
+                                    LocalStorage.setUnreadCommunityCount(context, 0)
+                                }
+                            )
 
                             BottomTab.PROFILE -> ProfileScreen(
-                                session = activeSession, devices = devices, onLogout = { session = null }
+                                session = activeSession,
+                                devices = devices,
+                                onLogout = {
+                                    val sid = StableIdentity.getStableUserId(context, activeSession.username)
+                                    ShabakatiMessagingService.removeCurrentUserToken(context, sid)
+                                    LocalStorage.clearActiveUserIdentity(context)
+                                    session = null
+                                }
                             )
 
                             BottomTab.SETTINGS -> SettingsScreen(

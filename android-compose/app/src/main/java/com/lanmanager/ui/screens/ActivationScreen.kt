@@ -233,14 +233,19 @@ fun ActivationScreen(
                         onClick = {
                             isSubmitting = true
                             errorMessage = null
-                            val res = LicenseManager.activateLicense(context, phoneNumber, activationCode)
-                            if (res.isSuccess) {
-                                successMessage = "تم تفعيل الترخيص بنجاح! جاري فتح التطبيق..."
-                                onActivatedSuccessfully()
-                            } else {
-                                errorMessage = res.exceptionOrNull()?.message ?: "كود غير صحيح"
+                            LicenseManager.activateLicenseRemote(
+                                context = context,
+                                phoneNumber = phoneNumber,
+                                inputCode = activationCode
+                            ) { res ->
+                                if (res.isSuccess) {
+                                    successMessage = "تم تفعيل الترخيص بنجاح! جاري فتح التطبيق..."
+                                    onActivatedSuccessfully()
+                                } else {
+                                    errorMessage = res.exceptionOrNull()?.message ?: "كود غير صحيح"
+                                }
+                                isSubmitting = false
                             }
-                            isSubmitting = false
                         },
                         enabled = phoneNumber.isNotBlank() && activationCode.isNotBlank() && !isSubmitting,
                         shape = RoundedCornerShape(14.dp),

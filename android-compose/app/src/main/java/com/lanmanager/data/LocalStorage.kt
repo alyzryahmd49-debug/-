@@ -290,4 +290,127 @@ object LocalStorage {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_NETWORK_FINGERPRINT, "") ?: ""
     }
+
+    // ==========================================
+    // مسح الدردشة محلياً فقط دون حذفها من السيرفر
+    // ==========================================
+    fun saveChatClearedAt(context: Context, channel: String, timeMs: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong("chat_cleared_at_$channel", timeMs)
+            .apply()
+    }
+
+    fun getChatClearedAt(context: Context, channel: String): Long {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong("chat_cleared_at_$channel", 0L)
+    }
+
+    // ==========================================
+    // تتبع الرسائل والمنشورات غير المقروءة للإشعارات والشارة
+    // ==========================================
+    fun saveLastReadChatAt(context: Context, timeMs: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong("last_read_chat_at", timeMs)
+            .apply()
+    }
+
+    fun getLastReadChatAt(context: Context): Long {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong("last_read_chat_at", 0L)
+    }
+
+    fun saveLastReadPostAt(context: Context, timeMs: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong("last_read_post_at", timeMs)
+            .apply()
+    }
+
+    fun getLastReadPostAt(context: Context): Long {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong("last_read_post_at", 0L)
+    }
+
+    fun isLegacyChatCleaned(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean("legacy_chat_cleaned_v1", false)
+    }
+
+    fun setLegacyChatCleaned(context: Context, done: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("legacy_chat_cleaned_v1", done)
+            .apply()
+    }
+
+    // ==========================================
+    // عداد الرسائل غير المقروءة + منع تكرار الإشعارات + حالة FCM
+    // ==========================================
+    fun getUnreadCommunityCount(context: Context): Int {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt("unread_community_count", 0)
+            .coerceAtLeast(0)
+    }
+
+    fun setUnreadCommunityCount(context: Context, count: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt("unread_community_count", count.coerceAtLeast(0))
+            .apply()
+    }
+
+    fun incrementUnreadCommunityCount(context: Context): Int {
+        val next = getUnreadCommunityCount(context) + 1
+        setUnreadCommunityCount(context, next)
+        return next
+    }
+
+    @Synchronized
+    fun markNotificationShown(context: Context, dedupeId: String): Boolean {
+        val clean = dedupeId.trim()
+        if (clean.isBlank()) return true
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString("shown_notif_ids", "").orEmpty()
+        val list = raw.split(",").filter { it.isNotBlank() }.toMutableList()
+        if (list.contains(clean)) return false
+        list.add(clean)
+        val trimmed = if (list.size > 120) list.takeLast(120) else list
+        prefs.edit().putString("shown_notif_ids", trimmed.joinToString(",")).apply()
+        return true
+    }
+
+    fun savePendingFcmToken(context: Context, token: String?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("pending_fcm_token", token)
+            .apply()
+    }
+
+    fun getPendingFcmToken(context: Context): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("pending_fcm_token", null)
+    }
+
+    fun saveActiveUserIdentity(context: Context, username: String, stableUserId: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("active_username", username)
+            .putString("active_stable_user_id", stableUserId)
+            .apply()
+    }
+
+    fun clearActiveUserIdentity(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove("active_username")
+            .remove("active_stable_user_id")
+            .apply()
+    }
+
+    fun getActiveStableUserId(context: Context): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("active_stable_user_id", null)
+    }
 } 

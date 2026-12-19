@@ -1,0 +1,122 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(ownerUidField) {
+      return isSignedIn() && ownerUidField == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // 1. Users (Public displayName/avatar/presence; owner-only writes)
+    // Note: Private push tokens live in `user_tokens`, NOT here.
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid;
+
+      // Owner can edit their own profile; legacy unowned doc can be claimed once on first sign-in
+      allow update: if isSignedIn() && (
+        (resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid)
+        || (!('ownerUid' in resource.data)
+          && request.resource.data.ownerUid == request.auth.uid)
+      );
+
+      allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // 2. Private FCM Push Tokens (Strictly owner-only; Cloud Functions Admin SDK sends pushes)
+    // ---------------------------------------------------------
+    match /user_tokens/{stableUserId} {
+      allow read: if isSignedIn() && resource.data.authUid == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && request.resource.data.authUid == request.auth.uid
+        && request.resource.data.token is string;
+
+      allow update: if isSignedIn()
+        && resource.data.authUid == request.auth.uid
+        && request.resource.data.authUid == request.auth.uid
+        && request.resource.data.token is string;
+
+      allow delete: if isSignedIn() && resource.data.authUid == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // 3. Community Messages (Owner-only edit within 2 hours & owner-only delete)
+    // ---------------------------------------------------------
+    match /community_messages/{msgId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.senderAuthUid == request.auth.uid
+        && request.resource.data.channel in ['general', 'maintenance', 'alerts']
+        && request.resource.data.createdAt is number;
+
+      // Only the author can edit, only text/edit metadata, and strictly within 2 hours of server time
+      allow update: if isSignedIn()
+        && resource.data.senderAuthUid == request.auth.uid
+        && request.resource.data.senderAuthUid == resource.data.senderAuthUid
+        && request.resource.data.senderId == resource.data.senderId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'isEdited', 'editedAt'])
+        && (
+          ('createdAtServer' in resource.data && request.time <= resource.data.createdAtServer + duration.value(2, 'h'))
+          || (!('createdAtServer' in resource.data) && request.time.toMillis() <= resource.data.createdAt + 7200000)
+        );
+
+      allow delete: if isSignedIn() && resource.data.senderAuthUid == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // 4. Community Posts (Author delete/edit; others can only increment likesCount by +1)
+    // ---------------------------------------------------------
+    match /community_posts/{postId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.authorAuthUid == request.auth.uid
+        && request.resource.data.createdAt is number;
+
+      allow update: if isSignedIn() && (
+        (resource.data.authorAuthUid == request.auth.uid
+          && request.resource.data.authorAuthUid == resource.data.authorAuthUid)
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount'])
+          && request.resource.data.likesCount == resource.data.likesCount + 1
+        )
+      );
+
+      allow delete: if isSignedIn() && resource.data.authorAuthUid == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // 5. Device Trials & Licenses (SERVER WRITE ONLY - blocks client tampering!)
+    // Read-only allowed only for the authenticated device owner for safe offline sync fallback.
+    // ---------------------------------------------------------
+    match /device_trials/{deviceId} {
+      allow read: if isSignedIn() && resource.data.authUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 6. Server-side Activation Codes (Completely inaccessible to clients)
+    // ---------------------------------------------------------
+    match /license_codes/{codeId} {
+      allow read, write: if false;
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lanmanager.data.LicenseManager
 import com.lanmanager.data.LicenseStatus
 import com.lanmanager.data.LocalStorage
@@ -732,6 +733,13 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
+                        Text(
+                            text = "للحصول على كود التنشيط الرجاء التواصل مع المهندس راضي العيزري على الرقم 771180895",
+                            fontSize = 8.5.sp,
+                            maxLines = 1,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
 
@@ -778,14 +786,17 @@ fun SettingsScreen(
                         ) {
                             Button(
                                 onClick = {
-                                    val res = LicenseManager.activateLicense(context, licPhone, licCode)
-                                    if (res.isSuccess) {
-                                        licFeedbackMsg = "تم تنشيط الترخيص بنجاح!"
-                                        licFeedbackSuccess = true
-                                        onRefreshLicense()
-                                    } else {
-                                        licFeedbackMsg = res.exceptionOrNull()?.message ?: "كود غير صحيح"
-                                        licFeedbackSuccess = false
+                                    licFeedbackMsg = "جارٍ التحقق عبر الخادم..."
+                                    licFeedbackSuccess = false
+                                    LicenseManager.activateLicenseRemote(context, licPhone, licCode) { res ->
+                                        if (res.isSuccess) {
+                                            licFeedbackMsg = "تم تنشيط الترخيص بنجاح!"
+                                            licFeedbackSuccess = true
+                                            onRefreshLicense()
+                                        } else {
+                                            licFeedbackMsg = res.exceptionOrNull()?.message ?: "كود غير صحيح"
+                                            licFeedbackSuccess = false
+                                        }
                                     }
                                 },
                                 enabled = licPhone.isNotBlank() && licCode.isNotBlank(),
@@ -798,14 +809,16 @@ fun SettingsScreen(
                             if (currentLic.isLicensed) {
                                 OutlinedButton(
                                     onClick = {
-                                        LicenseManager.resetLicense(context)
-                                        licFeedbackMsg = "تمت إعادة ضبط الترخيص إلى الفترة التجريبية"
+                                        LicenseManager.clearLocalActivationCache(context)
+                                        licFeedbackMsg = "تم تحديث حالة الترخيص من الخادم"
                                         licFeedbackSuccess = false
-                                        onRefreshLicense()
+                                        LicenseManager.syncWithServer(context) {
+                                            onRefreshLicense()
+                                        }
                                     },
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("إلغاء التفعيل")
+                                    Text("إعادة التحقق")
                                 }
                             }
                         }

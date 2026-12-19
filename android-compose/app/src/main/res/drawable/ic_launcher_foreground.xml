@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer circular medallion ring (keeps circular silhouette on all launchers) -->
+    <path android:pathData="M54,21 A33,33 0 1,1 53.99,21 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="26"
+                android:startY="22"
+                android:endX="82"
+                android:endY="86"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF1E293B" />
+                <item android:offset="0.55" android:color="#FF312E81" />
+                <item android:offset="1.0" android:color="#FF0E7490" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Gradient circular glowing rim -->
+    <path
+        android:pathData="M54,21 A33,33 0 1,1 53.99,21 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="2.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="21"
+                android:startY="21"
+                android:endX="87"
+                android:endY="87"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF38BDF8" />
+                <item android:offset="0.5" android:color="#FF818CF8" />
+                <item android:offset="1.0" android:color="#FF10B981" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner subtle signal arcs (top-left & bottom-right energy swoosh) -->
+    <path
+        android:pathData="M30,45 A26,26 0 0,1 67,31"
+        android:fillColor="#00000000"
+        android:strokeColor="#6638BDF8"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M78,63 A26,26 0 0,1 41,77"
+        android:fillColor="#00000000"
+        android:strokeColor="#6610B981"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round" />
+
+    <!-- Triangle mesh link lines connecting outer nodes -->
+    <path
+        android:pathData="M54,34 L36,66 L72,66 Z"
+        android:fillColor="#1A38BDF8"
+        android:strokeColor="#44E0F2FE"
+        android:strokeWidth="1.2"
+        android:strokeLineJoin="round" />
+
+    <!-- Primary spokes from central hub to 3 nodes -->
+    <path
+        android:pathData="M54,54 L54,34"
+        android:strokeColor="#FFE0F2FE"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M54,54 L36,66"
+        android:strokeColor="#FFE0F2FE"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M54,54 L72,66"
+        android:strokeColor="#FFE0F2FE"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round" />
+
+    <!-- Top Node (Primary Router - White with Cyan Halo) -->
+    <path
+        android:pathData="M54,27 A7,7 0 1,1 53.99,27 Z"
+        android:fillColor="#4438BDF8" />
+    <path
+        android:pathData="M54,29 A5,5 0 1,1 53.99,29 Z"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M54,31.8 A2.2,2.2 0 1,1 53.99,31.8 Z"
+        android:fillColor="#FF2563EB" />
+
+    <!-- Bottom-Left Node (Signal Node - Electric Sky Blue) -->
+    <path
+        android:pathData="M36,59 A7,7 0 1,1 35.99,59 Z"
+        android:fillColor="#4460A5FA" />
+    <path
+        android:pathData="M36,61 A5,5 0 1,1 35.99,61 Z"
+        android:fillColor="#FF38BDF8" />
+    <path
+        android:pathData="M36,63.8 A2.2,2.2 0 1,1 35.99,63.8 Z"
+        android:fillColor="#FFFFFFFF" />
+
+    <!-- Bottom-Right Node (Online Status - Emerald Green) -->
+    <path
+        android:pathData="M72,59 A7,7 0 1,1 71.99,59 Z"
+        android:fillColor="#4410B981" />
+    <path
+        android:pathData="M72,61 A5,5 0 1,1 71.99,61 Z"
+        android:fillColor="#FF10B981" />
+    <path
+        android:pathData="M72,63.8 A2.2,2.2 0 1,1 71.99,63.8 Z"
+        android:fillColor="#FFFFFFFF" />
+
+    <!-- Central Core Hub (Pulsing Ring + Bright White Core) -->
+    <path
+        android:pathData="M54,46 A8,8 0 1,1 53.99,46 Z"
+        android:fillColor="#55818CF8" />
+    <path
+        android:pathData="M54,48.5 A5.5,5.5 0 1,1 53.99,48.5 Z"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M54,51.2 A2.8,2.8 0 1,1 53.99,51.2 Z"
+        android:fillColor="#FF4F46E5" />
+
+    <!-- Small Wi-Fi wave dot above top hub for network identity -->
+    <path
+        android:pathData="M50,25.5 A6,6 0 0,1 58,25.5"
+        android:fillColor="#00000000"
+        android:strokeColor="#AA38BDF8"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round" />
+</vector>

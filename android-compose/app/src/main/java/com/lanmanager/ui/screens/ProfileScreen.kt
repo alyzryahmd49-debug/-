@@ -31,13 +31,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.lanmanager.data.LocalStorage
+import com.lanmanager.data.StableIdentity
 import com.lanmanager.model.DeviceStatus
 import com.lanmanager.model.NetworkDevice
 import com.lanmanager.model.UserRole
 import com.lanmanager.model.UserSession
-import java.io.ByteArrayOutputStream
+import com.lanmanager.utils.MediaUtils
 
 @Composable
 fun ProfileScreen(
@@ -47,8 +50,8 @@ fun ProfileScreen(
 ) {
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
-    val deviceId = remember { LocalStorage.getDeviceId(context) }
-    val userId = "${session.username}_$deviceId"
+    val userId = remember(session.username) { StableIdentity.getStableUserId(context, session.username) }
+    var authUid by remember { mutableStateOf(StableIdentity.getCurrentAuthUid()) }
     val isAdmin = session.role == UserRole.ADMIN
 
     var displayName by remember { mutableStateOf(session.username) }
@@ -58,15 +61,19 @@ fun ProfileScreen(
     var showEditProfileDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(userId) {
-        db.collection("users").document(userId).get()
-            .addOnSuccessListener { doc ->
-                if (doc.exists()) {
-                    displayName = doc.getString("displayName") ?: session.username
-                    userBio = doc.getString("bio") ?: ""
-                    profileImageBase64 = doc.getString("profileImageBase64")
-                }
+        StableIdentity.ensureFirebaseAuth { uid ->
+            authUid = uid
+            StableIdentity.ensureAndMigrateProfile(
+                db = db,
+                context = context,
+                username = session.username,
+                authUid = uid
+            ) { dName, bio, avatar ->
+                displayName = dName
+                userBio = bio
+                profileImageBase64 = avatar
             }
-            .addOnFailureListener { e -> Log.e("Profile", "Load failed", e) }
+        }
     }
 
     LaunchedEffect(displayName) {
@@ -81,21 +88,20 @@ fun ProfileScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            val bitmap = BitmapFactory.decodeStream(context.contentResolver.openInputStream(uri))
-            val baos = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 50, baos)
-            val base64 = Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT)
-            profileImageBase64 = base64
-            db.collection("users").document(userId)
-                .update(mapOf("profileImageBase64" to base64))
-                .addOnFailureListener {
-                    db.collection("users").document(userId)
-                        .set(mapOf(
-                            "displayName" to displayName,
-                            "bio" to userBio,
-                            "profileImageBase64" to base64
-                        ))
-                }
+            val base64 = MediaUtils.compressImageUriToBase64(context, uri, maxDimension = 360, initialQuality = 60)
+            if (base64 != null) {
+                profileImageBase64 = base64
+                val payload = hashMapOf<String, Any?>(
+                    "displayName" to displayName,
+                    "bio" to userBio,
+                    "profileImageBase64" to base64,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                authUid?.let { payload["ownerUid"] = it }
+                db.collection("users").document(userId)
+                    .set(payload, SetOptions.merge())
+                    .addOnFailureListener { e -> Log.e("Profile", "Image save failed", e) }
+            }
         }
     }
 
@@ -157,11 +163,12 @@ fun ProfileScreen(
                                     .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (profileImageBase64 != null) {
-                                    val bytes = Base64.decode(profileImageBase64, Base64.DEFAULT)
-                                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                val avatarBitmap = remember(profileImageBase64) {
+                                    MediaUtils.decodeBase64BitmapSafe(profileImageBase64)
+                                }
+                                if (avatarBitmap != null) {
                                     Image(
-                                        bitmap = bitmap.asImageBitmap(),
+                                        bitmap = avatarBitmap.asImageBitmap(),
                                         contentDescription = "Profile Image",
                                         modifier = Modifier.fillMaxSize(),
                                         contentScale = ContentScale.Crop
@@ -294,12 +301,15 @@ fun ProfileScreen(
                         if (tempName.isNotBlank()) {
                             displayName = tempName
                             userBio = tempBio
+                            val payload = hashMapOf<String, Any?>(
+                                "displayName" to tempName,
+                                "bio" to tempBio,
+                                "profileImageBase64" to profileImageBase64,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            authUid?.let { payload["ownerUid"] = it }
                             db.collection("users").document(userId)
-                                .set(mapOf(
-                                    "displayName" to tempName,
-                                    "bio" to tempBio,
-                                    "profileImageBase64" to profileImageBase64
-                                ))
+                                .set(payload, SetOptions.merge())
                         }
                         showEditProfileDialog = false
                     }
