@@ -63,6 +63,7 @@ import com.lanmanager.data.LocalStorage
 import com.lanmanager.data.StableIdentity
 import com.lanmanager.model.UserRole
 import com.lanmanager.model.UserSession
+import com.lanmanager.ui.theme.BrandTheme
 import com.lanmanager.utils.MediaUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -839,7 +840,7 @@ fun ChatScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (activeTab == 0) Color(0xFF4F46E5) else Color.Transparent,
+                    color = if (activeTab == 0) MaterialTheme.colorScheme.primary else Color.Transparent,
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
@@ -853,7 +854,7 @@ fun ChatScreen(
                         Icon(
                             Icons.Default.Forum,
                             contentDescription = null,
-                            tint = if (activeTab == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (activeTab == 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -861,13 +862,13 @@ fun ChatScreen(
                             "المحادثات والقنوات",
                             fontWeight = if (activeTab == 0) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.sp,
-                            color = if (activeTab == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (activeTab == 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (activeTab == 1) Color(0xFF4F46E5) else Color.Transparent,
+                    color = if (activeTab == 1) MaterialTheme.colorScheme.primary else Color.Transparent,
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
@@ -881,7 +882,7 @@ fun ChatScreen(
                         Icon(
                             Icons.Default.Campaign,
                             contentDescription = null,
-                            tint = if (activeTab == 1) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (activeTab == 1) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -889,7 +890,7 @@ fun ChatScreen(
                             "المنشورات (${communityPosts.size})",
                             fontWeight = if (activeTab == 1) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.sp,
-                            color = if (activeTab == 1) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (activeTab == 1) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -900,13 +901,13 @@ fun ChatScreen(
         AnimatedVisibility(visible = noticeBanner != null) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = Color(0xFF4F46E5).copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.3f)),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = noticeBanner.orEmpty(),
-                    color = Color(0xFF3730A3),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
@@ -933,10 +934,10 @@ fun ChatScreen(
                         val isSelected = selectedChannel == id
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) Color(0xFF4F46E5).copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) Color(0xFF4F46E5) else MaterialTheme.colorScheme.outlineVariant
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -953,14 +954,14 @@ fun ChatScreen(
                                 Icon(
                                     icon,
                                     contentDescription = null,
-                                    tint = if (isSelected) Color(0xFF4F46E5) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
                                     label,
                                     fontSize = 10.5.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) Color(0xFF4F46E5) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -970,10 +971,10 @@ fun ChatScreen(
                 // Live dot badge
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Color(0xFF10B981).copy(alpha = 0.12f)
+                    color = BrandTheme.colors.successContainer
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
@@ -981,9 +982,9 @@ fun ChatScreen(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF10B981))
+                                .background(BrandTheme.colors.success)
                         )
-                        Text("مباشر", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF047857))
+                        Text("مباشر", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = BrandTheme.colors.onSuccessContainer)
                     }
                 }
 
@@ -1148,13 +1149,13 @@ fun ChatScreen(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF10B981))
+                                .background(BrandTheme.colors.success)
                         )
                         Text(
                             text = "${typer.displayName} يكتب الآن...",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF047857)
+                            color = BrandTheme.colors.success
                         )
                     }
                 }
@@ -1165,8 +1166,8 @@ fun ChatScreen(
                 replyingToMessage?.let { rep ->
                     Surface(
                         shape = RoundedCornerShape(9.dp),
-                        color = Color(0xFF4F46E5).copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.3f)),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1181,14 +1182,14 @@ fun ChatScreen(
                                     .width(3.dp)
                                     .height(26.dp)
                                     .clip(RoundedCornerShape(2.dp))
-                                    .background(Color(0xFF4F46E5))
+                                    .background(MaterialTheme.colorScheme.primary)
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     "الرد على: ${rep.senderName}",
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF4F46E5),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1946,7 +1947,7 @@ fun ChatScreen(
                     )
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (onlineNow) Color(0xFF10B981).copy(alpha = 0.14f)
+                        color = if (onlineNow) BrandTheme.colors.successContainer
                         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                     ) {
                         Row(
@@ -1958,13 +1959,13 @@ fun ChatScreen(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (onlineNow) Color(0xFF10B981) else Color(0xFF94A3B8))
+                                    .background(if (onlineNow) BrandTheme.colors.success else Color(0xFF94A3B8))
                             )
                             Text(
                                 text = MediaUtils.formatLastSeen(profile.lastSeenAt, profile.isOnline),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (onlineNow) Color(0xFF047857) else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (onlineNow) BrandTheme.colors.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

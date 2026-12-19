@@ -1,7 +1,7 @@
 package com.lanmanager.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,26 +15,32 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lanmanager.R
 import com.lanmanager.data.LocalStorage
 import com.lanmanager.model.UserRole
 import com.lanmanager.model.UserSession
+import com.lanmanager.ui.components.AppCard
+import com.lanmanager.ui.components.BrandLogoMark
+import com.lanmanager.ui.components.FeedbackBanner
+import com.lanmanager.ui.components.GradientPrimaryButton
+import com.lanmanager.ui.theme.BrandTheme
 
 @Composable
 fun LoginScreen(
     onLoginSuccess: (UserSession) -> Unit
 ) {
     val context = LocalContext.current
+    val sem = BrandTheme.colors
+
     var username by remember { mutableStateOf("admin") }
     var password by remember { mutableStateOf("123456") }
     var selectedRole by remember { mutableStateOf(UserRole.ADMIN) }
@@ -46,282 +52,291 @@ fun LoginScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 16.dp, vertical = 20.dp),
-        contentAlignment = Alignment.Center
     ) {
-        Card(
+        // Subtle ambient architectural gradient wash at top
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        BrandTheme.GradientStart.copy(alpha = if (sem.isDark) 0.24f else 0.12f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.85f, size.height * 0.08f),
+                    radius = size.width * 0.78f
+                ),
+                center = Offset(size.width * 0.85f, size.height * 0.08f),
+                radius = size.width * 0.78f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        BrandTheme.GradientEnd.copy(alpha = if (sem.isDark) 0.18f else 0.10f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.12f, size.height * 0.92f),
+                    radius = size.width * 0.7f
+                ),
+                center = Offset(size.width * 0.12f, size.height * 0.92f),
+                radius = size.width * 0.7f
+            )
+        }
+
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 440.dp)
-                .verticalScroll(rememberScrollState()),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Column(
+            // Hero Brand Header
+            BrandLogoMark(size = 76.dp, cornerRadius = 22.dp)
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "شـبـكـتـي",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                letterSpacing = 1.2.sp
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "منصة إدارة ومراقبة الشبكة المحلية والأجهزة",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Elevated Sign-in Card
+            AppCard(
+                cornerRadius = 24.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .widthIn(max = 440.dp)
             ) {
-                // App Logo matching web preview with gradient container
-                Box(
+                Column(
                     modifier = Modifier
-                        .size(68.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF4F46E5), Color(0xFF06B6D4))
-                            )
-                        )
-                        .padding(2.5.dp),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.app_icon),
-                        contentDescription = "أيقونة شبكتي",
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(18.dp))
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "شـبـكـتـي",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        text = "نظام إدارة ومراقبة الشبكة المحلية والأجهزة",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                // Role Selector Segmented Card matching web preview
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "نوع الصلاحية",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    // Role Selector Segmented Control
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val isAdminSelected = selectedRole == UserRole.ADMIN
+                        Text(
+                            text = "اختر نوع الصلاحية",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
 
-                        // Admin Tab
-                        Surface(
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clickable {
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val isAdminSelected = selectedRole == UserRole.ADMIN
+                            RoleSegmentButton(
+                                label = "مسؤول الشبكة",
+                                icon = Icons.Default.Shield,
+                                selected = isAdminSelected,
+                                onClick = {
                                     selectedRole = UserRole.ADMIN
                                     if (username == "tech01") username = "admin"
                                 },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isAdminSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            border = if (isAdminSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Shield,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = if (isAdminSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "مسؤول الشبكة",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isAdminSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isAdminSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // Technician Tab
-                        val isTechSelected = selectedRole == UserRole.TECHNICIAN
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clickable {
+                                modifier = Modifier.weight(1f)
+                            )
+                            RoleSegmentButton(
+                                label = "عامل الشبكة",
+                                icon = Icons.Default.Build,
+                                selected = !isAdminSelected,
+                                onClick = {
                                     selectedRole = UserRole.TECHNICIAN
                                     if (username == "admin") username = "tech01"
                                 },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isTechSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            border = if (isTechSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Build,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = if (isTechSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "عامل الشبكة",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isTechSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isTechSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                                modifier = Modifier.weight(1f)
+                            )
                         }
+
+                        Text(
+                            text = if (selectedRole == UserRole.ADMIN)
+                                "صلاحيات كاملة لإدارة الأجهزة وإعدادات الشبكة والتحكم بالراوتر."
+                            else
+                                "صلاحيات متابعة ومراقبة — التعديلات ترسل كمقترحات لموافقة المسؤول.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
                     }
 
-                    Text(
-                        text = if (selectedRole == UserRole.ADMIN)
-                            "صلاحيات كاملة لإضافة وتعديل الأجهزة وإعدادات الشبكة والتحكم بالراوتر."
-                        else
-                            "صلاحيات مراقبة فقط — أي تعديل أو إضافة يتطلب إرسال طلب موافقة للمسؤول.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 16.sp
-                    )
-                }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Username Field
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "اسم المستخدم",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = {
-                            username = it
-                            showError = false
-                            errorMessage = null
-                        },
-                        isError = showError,
-                        placeholder = { Text(if (selectedRole == UserRole.ADMIN) "مثال: admin" else "مثال: tech01") },
-                        leadingIcon = {
-                            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(20.dp))
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                // Password Field
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "كلمة المرور",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = {
-                            password = it
-                            showError = false
-                            errorMessage = null
-                        },
-                        isError = showError,
-                        placeholder = { Text("أدخل كلمة المرور") },
-                        leadingIcon = {
-                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
+                    // Username Field
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "اسم المستخدم",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = {
+                                username = it
+                                showError = false
+                                errorMessage = null
+                            },
+                            isError = showError,
+                            placeholder = {
+                                Text(if (selectedRole == UserRole.ADMIN) "مثال: admin" else "مثال: tech01")
+                            },
+                            leadingIcon = {
                                 Icon(
-                                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور",
+                                    Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // Password Field
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "كلمة المرور",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                showError = false
+                                errorMessage = null
+                            },
+                            isError = showError,
+                            placeholder = { Text("أدخل كلمة المرور") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // Error Message
+                    if (showError && errorMessage != null) {
+                        FeedbackBanner(
+                            message = errorMessage ?: "",
+                            tone = "error"
+                        )
+                    }
+
+                    // Primary Submit Button
+                    GradientPrimaryButton(
+                        text = "تسجيل الدخول",
+                        icon = Icons.Default.Login,
+                        height = 52.dp,
+                        onClick = {
+                            val u = username.trim()
+                            val p = password.trim()
+                            if (u.isBlank() || p.isBlank()) {
+                                errorMessage = "يرجى إدخال اسم المستخدم وكلمة المرور"
+                                showError = true
+                            } else if (!LocalStorage.verifyPassword(context, u, p)) {
+                                errorMessage = "كلمة المرور غير صحيحة. القيمة الافتراضية: 123456"
+                                showError = true
+                            } else {
+                                showError = false
+                                errorMessage = null
+                                onLoginSuccess(UserSession(u, selectedRole))
                             }
-                        },
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                // Error Message
-                if (showError && errorMessage != null) {
-                    Text(
-                        text = errorMessage ?: "",
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                // Submit Button
-                Button(
-                    onClick = {
-                        val u = username.trim()
-                        val p = password.trim()
-                        if (u.isBlank() || p.isBlank()) {
-                            errorMessage = "يرجى إدخال اسم المستخدم وكلمة المرور"
-                            showError = true
-                        } else if (!LocalStorage.verifyPassword(context, u, p)) {
-                            errorMessage = "كلمة المرور غير صحيحة. القيمة الافتراضية: 123456"
-                            showError = true
-                        } else {
-                            showError = false
-                            errorMessage = null
-                            onLoginSuccess(UserSession(u, selectedRole))
                         }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Text(
-                        text = "دخول",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Text(
+                text = "شبكتي · إدارة آمنة للشبكات المحلية وأجهزة MikroTik",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoleSegmentButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(11.dp),
+        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(17.dp),
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }

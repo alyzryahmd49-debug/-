@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -24,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +37,12 @@ import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.compose.*
 import com.lanmanager.model.DeviceStatus
 import com.lanmanager.model.NetworkDevice
+import com.lanmanager.ui.components.AppCard
+import com.lanmanager.ui.components.CompactInputBox
+import com.lanmanager.ui.components.CompactWarningBanner
+import com.lanmanager.ui.components.FeedbackBanner
+import com.lanmanager.ui.components.LiveConnectionBadge
+import com.lanmanager.ui.theme.BrandTheme
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -54,6 +58,7 @@ fun MapScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val sem = BrandTheme.colors
     var showAllDevices by remember { mutableStateOf(true) }
     var currentMapType by remember { mutableStateOf(MapType.SATELLITE) }
 
@@ -97,6 +102,7 @@ fun MapScreen(
     var inputLat by remember { mutableStateOf(focusedDevice?.latitude?.toString() ?: "31.9539") }
     var inputLng by remember { mutableStateOf(focusedDevice?.longitude?.toString() ?: "35.9106") }
     var geoFeedbackMessage by remember { mutableStateOf<String?>(null) }
+    var geoFeedbackTone by remember { mutableStateOf("info") }
 
     LaunchedEffect(focusedDevice?.id) {
         if (focusedDevice != null) {
@@ -152,7 +158,6 @@ fun MapScreen(
             inputLat = "%.6f".format(Locale.US, lat)
             inputLng = "%.6f".format(Locale.US, lng)
 
-            // Center camera immediately on phone location
             scope.launch {
                 cameraPositionState.animate(
                     CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 18f)
@@ -162,10 +167,11 @@ fun MapScreen(
             if (focusedDevice != null) {
                 onUpdateDeviceLocation(focusedDevice.id, lat, lng)
             }
-            // Automatically distribute the rest of devices around user's real phone location
             distributeDevicesAroundCurrentGps(lat, lng)
-            geoFeedbackMessage = "تم تحديد موقع الهاتف بدقة وتوزيع أجهزة الشبكة في محيط موقعك الفعلي!"
+            geoFeedbackTone = "success"
+            geoFeedbackMessage = "تم تحديد موقع الهاتف وتوزيع أجهزة الشبكة في محيط موقعك الفعلي!"
         } else {
+            geoFeedbackTone = "warning"
             geoFeedbackMessage = "تعذر الحصول على إشارة GPS، تأكد من تشغيل الموقع الجغرافي بالهاتف"
         }
     }
@@ -173,130 +179,110 @@ fun MapScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         // Feedback message banner
         AnimatedVisibility(visible = geoFeedbackMessage != null) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+            geoFeedbackMessage?.let { msg ->
+                FeedbackBanner(
+                    message = msg,
+                    tone = geoFeedbackTone,
+                    onDismiss = { geoFeedbackMessage = null }
+                )
+            }
+        }
+
+        // Compact Top Controls Bar
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "خريطة الأجهزة",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "${visibleDevices.size} من ${devices.size} جهاز معروض على الخريطة",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = geoFeedbackMessage ?: "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    IconButton(onClick = { geoFeedbackMessage = null }, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "إغلاق", modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-        }
-
-        // Ultra-compact Top Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "خريطة الأجهزة",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-                Text(
-                    text = "تتبع ومزامنة مواقع الأجهزة",
-                    fontSize = 9.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(
-                    onClick = {
-                        currentMapType = when (currentMapType) {
-                            MapType.SATELLITE -> MapType.HYBRID
-                            MapType.HYBRID -> MapType.NORMAL
-                            else -> MapType.SATELLITE
-                        }
-                    },
-                    shape = RoundedCornerShape(7.dp),
-                    contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Icon(Icons.Default.Layers, contentDescription = "نوع الخريطة", modifier = Modifier.size(13.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = when (currentMapType) {
-                            MapType.SATELLITE -> "قمر"
-                            MapType.HYBRID -> "هجين"
-                            else -> "عادي"
+                    FilledTonalButton(
+                        onClick = {
+                            currentMapType = when (currentMapType) {
+                                MapType.SATELLITE -> MapType.HYBRID
+                                MapType.HYBRID -> MapType.NORMAL
+                                else -> MapType.SATELLITE
+                            }
                         },
-                        fontSize = 10.sp
-                    )
-                }
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Default.Layers, contentDescription = "نوع الخريطة", modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = when (currentMapType) {
+                                MapType.SATELLITE -> "قمر"
+                                MapType.HYBRID -> "هجين"
+                                else -> "عادي"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
-                FilledTonalIconButton(
-                    onClick = { captureCurrentGps() },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(Icons.Default.MyLocation, contentDescription = "تحديد موقعي GPS", modifier = Modifier.size(15.dp))
-                }
+                    FilledTonalIconButton(
+                        onClick = { captureCurrentGps() },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Default.MyLocation, contentDescription = "تحديد موقعي GPS", modifier = Modifier.size(16.dp))
+                    }
 
-                TextButton(
-                    onClick = { showAllDevices = !showAllDevices },
-                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Text(if (showAllDevices) "المحدد" else "الكل", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    OutlinedButton(
+                        onClick = { showAllDevices = !showAllDevices },
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(
+                            if (showAllDevices) "المحدد" else "الكل",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
 
-        // Unconfigured notice if devices is empty
-        // Compact Warning if MikroTik is not configured
+        // Theme-aware unconfigured warning if devices empty
         if (!isMikroTikConfigured && devices.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color(0xFFFFFBEB),
-                border = BorderStroke(1.dp, Color(0xFFFDE68A)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(13.dp))
-                    Text(
-                        text = "كوّن إعدادات MikroTik لظهور الأجهزة",
-                        fontSize = 10.sp,
-                        color = Color(0xFF92400E),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = onNavigateSettings,
-                        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                        modifier = Modifier.height(22.dp)
-                    ) {
-                        Text("الإعدادات", color = Color(0xFFD97706), fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                    }
-                }
-            }
+            CompactWarningBanner(
+                message = "كوّن إعدادات MikroTik لظهور الأجهزة على الخريطة",
+                actionLabel = "الإعدادات",
+                onAction = onNavigateSettings
+            )
         }
 
         // Slim Quick Device Selector Strip
@@ -305,15 +291,18 @@ fun MapScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 devices.forEach { device ->
                     val isSelected = focusedDevice?.id == device.id
-                    val dotColor = if (device.status == DeviceStatus.ONLINE) Color(0xFF10B981) else Color(0xFFEF4444)
+                    val dotColor = if (device.status == DeviceStatus.ONLINE) sem.success else sem.danger
                     Surface(
-                        shape = RoundedCornerShape(7.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
                         onClick = {
                             onSelectDevice(device)
                             inputLat = "%.6f".format(Locale.US, device.latitude)
@@ -329,15 +318,21 @@ fun MapScreen(
                         }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
                             Text(
                                 device.name,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1
                             )
                         }
@@ -346,7 +341,7 @@ fun MapScreen(
             }
         }
 
-        // The Google Map Card with Satellite View
+        // The Google Map Card with maximum space
         Card(
             shape = RoundedCornerShape(20.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -372,11 +367,11 @@ fun MapScreen(
                         onUpdateDeviceLocation(focusedDevice.id, latLng.latitude, latLng.longitude)
                         inputLat = "%.6f".format(Locale.US, latLng.latitude)
                         inputLng = "%.6f".format(Locale.US, latLng.longitude)
+                        geoFeedbackTone = "success"
                         geoFeedbackMessage = "تم تثبيت موقع ${focusedDevice.name} على النقطة المحددة!"
                     }
                 }
             ) {
-                // Real Live Phone Location Marker
                 if (phoneLocation != null) {
                     Marker(
                         state = rememberMarkerState(position = phoneLocation!!),
@@ -415,18 +410,15 @@ fun MapScreen(
             }
         }
 
-        // Bottom Coordinates Editor & Device Info Card - Ultra Compact & Non-clipping
+        // Bottom Coordinates Editor & Device Info Card - Compact & Non-clipping
         if (focusedDevice != null) {
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            AppCard(
+                cornerRadius = 16.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -435,106 +427,61 @@ fun MapScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
                                 Icons.Default.Place,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 focusedDevice.name,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                "(${focusedDevice.ipAddress})",
-                                fontSize = 9.5.sp,
+                                focusedDevice.ipAddress,
+                                fontSize = 10.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
                             )
                         }
 
-                        val statusColor = if (focusedDevice.status == DeviceStatus.ONLINE) Color(0xFF10B981) else Color(0xFFEF4444)
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = statusColor.copy(alpha = 0.12f)
-                        ) {
-                            Text(
-                                text = if (focusedDevice.status == DeviceStatus.ONLINE) "متصل" else "غير متصل",
-                                color = statusColor,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
+                        LiveConnectionBadge(
+                            isOnline = focusedDevice.status == DeviceStatus.ONLINE,
+                            onlineLabel = "متصل",
+                            offlineLabel = "غير متصل"
+                        )
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(7.dp),
-                            color = MaterialTheme.colorScheme.background,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.weight(1f).height(34.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 7.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (inputLat.isEmpty()) {
-                                    Text("Lat", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                                }
-                                BasicTextField(
-                                    value = inputLat,
-                                    onValueChange = { inputLat = it },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
+                        CompactInputBox(
+                            value = inputLat,
+                            onValueChange = { inputLat = it },
+                            placeholder = "Lat",
+                            monospace = true,
+                            height = 38.dp,
+                            modifier = Modifier.weight(1f)
+                        )
 
-                        Surface(
-                            shape = RoundedCornerShape(7.dp),
-                            color = MaterialTheme.colorScheme.background,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.weight(1f).height(34.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 7.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (inputLng.isEmpty()) {
-                                    Text("Lng", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                                }
-                                BasicTextField(
-                                    value = inputLng,
-                                    onValueChange = { inputLng = it },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
+                        CompactInputBox(
+                            value = inputLng,
+                            onValueChange = { inputLng = it },
+                            placeholder = "Lng",
+                            monospace = true,
+                            height = 38.dp,
+                            modifier = Modifier.weight(1f)
+                        )
 
                         Button(
                             onClick = {
@@ -542,6 +489,7 @@ fun MapScreen(
                                 val lng = inputLng.toDoubleOrNull()
                                 if (lat != null && lng != null) {
                                     onUpdateDeviceLocation(focusedDevice.id, lat, lng)
+                                    geoFeedbackTone = "success"
                                     geoFeedbackMessage = "تم حفظ إحداثيات ${focusedDevice.name} بنجاح!"
                                     scope.launch {
                                         cameraPositionState.animate(
@@ -549,14 +497,15 @@ fun MapScreen(
                                         )
                                     }
                                 } else {
+                                    geoFeedbackTone = "error"
                                     geoFeedbackMessage = "يرجى إدخال أرقام إحداثيات صحيحة"
                                 }
                             },
-                            shape = RoundedCornerShape(7.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(34.dp)
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(38.dp)
                         ) {
-                            Text("حفظ", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            Text("حفظ", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

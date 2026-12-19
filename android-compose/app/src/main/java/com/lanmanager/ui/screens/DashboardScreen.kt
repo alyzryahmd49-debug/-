@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -17,17 +16,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lanmanager.model.DeviceStatus
 import com.lanmanager.model.NetworkDevice
 import com.lanmanager.model.NetworkSettings
 import com.lanmanager.network.LanScanner
+import com.lanmanager.ui.components.AppCard
+import com.lanmanager.ui.components.CardSectionHeader
+import com.lanmanager.ui.components.CompactInputBox
+import com.lanmanager.ui.components.CompactWarningBanner
+import com.lanmanager.ui.components.HealthGaugeRing
+import com.lanmanager.ui.components.TintedIconTile
+import com.lanmanager.ui.theme.BrandTheme
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -50,33 +57,37 @@ fun DashboardScreen(
     onNavigateSettings: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val sem = BrandTheme.colors
     val totalDevices = devices.size
 
     // Live Instant Network State Evaluation
     val connectedCount = if (isNetworkOnline) devices.count { it.status == DeviceStatus.ONLINE } else 0
     val abnormalCount = if (isNetworkOnline) devices.count { it.status == DeviceStatus.ABNORMAL } else totalDevices
 
-    val availabilityPercent = if (!isNetworkOnline) 0 else if (totalDevices > 0) ((connectedCount.toFloat() / totalDevices.toFloat()) * 100f).toInt() else 100
+    val availabilityPercent = if (!isNetworkOnline) 0
+    else if (totalDevices > 0) ((connectedCount.toFloat() / totalDevices.toFloat()) * 100f).toInt()
+    else 100
+
     val healthScore = if (!isNetworkOnline) 0 else if (totalDevices > 0) {
         val baseScore = (connectedCount.toFloat() / totalDevices.toFloat()) * 80f
         val stabilityBonus = if (abnormalCount == 0) 20f else (-abnormalCount * 12f).coerceAtLeast(-30f)
         (baseScore + stabilityBonus).toInt().coerceIn(5, 100)
     } else if (isMikroTikConfigured) 100 else 60
 
-    val (healthStatusTitle, healthStatusColor) = when {
-        !isNetworkOnline -> Pair("انقطاع الشبكة — غير متصل", Color(0xFFEF4444))
-        healthScore >= 90 -> Pair("حالة ممتازة ومثالية", Color(0xFF10B981))
-        healthScore >= 75 -> Pair("حالة مستقرة وجيدة", Color(0xFF0284C7))
-        healthScore >= 50 -> Pair("تحتاج متابعة وتدقيق", Color(0xFFF59E0B))
-        else -> Pair("حالة حرجة — انقطاع ملحوظ", Color(0xFFEF4444))
+    val (healthStatusTitle, heroAccentColor) = when {
+        !isNetworkOnline -> Pair("انقطاع الشبكة — غير متصل", Color(0xFFF87171))
+        healthScore >= 90 -> Pair("حالة ممتازة ومثالية", Color(0xFF34D399))
+        healthScore >= 75 -> Pair("حالة مستقرة وجيدة", Color(0xFF38BDF8))
+        healthScore >= 50 -> Pair("تحتاج متابعة وتدقيق", Color(0xFFFBBF24))
+        else -> Pair("حالة حرجة — انقطاع ملحوظ", Color(0xFFF87171))
     }
 
     val healthStatusDesc = when {
-        !isNetworkOnline -> "انقطع اتصال الهاتف بالشبكة تماماً. يرجى تفعيل Wi-Fi أو فحص الراوتر فوراً."
-        healthScore >= 90 -> "جميع أجهزة وواجهات الشبكة تعمل وتستجيب بكفاءة تامة بدون أي أعطال."
-        healthScore >= 75 -> "معظم الأجهزة تعمل بشكل طبيعي ومستقر مع استجابة جيدة للبيانات."
-        healthScore >= 50 -> "تم رصد $abnormalCount أجهزة متوقفة عن الاستجابة أو واجهات غير متصلة."
-        else -> "انقطاع في أجهزة أو واجهات بالشبكة يتطلب تدخلاً فورياً."
+        !isNetworkOnline -> "انقطع اتصال الهاتف بالشبكة. يرجى تفعيل Wi-Fi أو فحص الراوتر."
+        healthScore >= 90 -> "جميع أجهزة وواجهات الشبكة تستجيب بكفاءة دون أعطال."
+        healthScore >= 75 -> "معظم الأجهزة تعمل باستقرار مع استجابة جيدة للبيانات."
+        healthScore >= 50 -> "تم رصد $abnormalCount أجهزة متوقفة عن الاستجابة."
+        else -> "انقطاع في أجهزة أو واجهات الشبكة يتطلب تدخلاً فورياً."
     }
 
     // Bandwidth calculation (drops to 0.0 immediately if disconnected)
@@ -101,355 +112,321 @@ fun DashboardScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Compact Warning Banner if MikroTik is not configured
+        // Compact Warning Banner if MikroTik is not configured (theme-aware)
         if (!isMikroTikConfigured) {
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB)),
-                border = BorderStroke(1.dp, Color(0xFFFDE68A)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = Color(0xFFD97706),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "تكوين راوتر MikroTik لجلب الأجهزة والواجهات الحقيقية",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF92400E),
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = onNavigateSettings,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text("الإعدادات", color = Color(0xFFD97706), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
+            CompactWarningBanner(
+                message = "تكوين راوتر MikroTik لجلب الأجهزة والواجهات الحقيقية",
+                actionLabel = "الإعدادات",
+                onAction = onNavigateSettings
+            )
         }
 
-        // Compact Header Section with Live Status Badge
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "لوحة تحكم شبكتي",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+        // HERO NETWORK COMMAND CARD
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color.Transparent,
+            shadowElevation = if (sem.isDark) 0.dp else 4.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(sem.heroStart, sem.heroMid, sem.heroEnd)
                     )
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Top Row: Greeting + live indicator
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (username.isNotBlank()) "مرحباً، $username" else "لوحة تحكم شبكتي",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isNetworkOnline) subnetStatusText else "لا يوجد اتصال بالشبكة حالياً",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isNetworkOnline) Color(0xFF10B981).copy(alpha = 0.15f) else Color(0xFFEF4444).copy(alpha = 0.15f)
+                        shape = RoundedCornerShape(999.dp),
+                        color = heroAccentColor.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, heroAccentColor.copy(alpha = 0.45f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (isNetworkOnline) Color(0xFF10B981) else Color(0xFFEF4444))
+                                    .background(heroAccentColor)
                             )
                             Text(
                                 text = if (isNetworkOnline) "مباشر" else "منقطع",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isNetworkOnline) Color(0xFF047857) else Color(0xFFB91C1C),
+                                color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
-                Text(
-                    text = if (isNetworkOnline) subnetStatusText else "لا يوجد اتصال بالشبكة حالياً",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = onScanRealNetwork,
-                    enabled = !isScanning && isNetworkOnline,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    if (isScanning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(15.dp))
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (isScanning) "فحص..." else "فحص LAN", style = MaterialTheme.typography.labelSmall)
-                }
-
-                FilledTonalButton(
-                    onClick = onSyncMikroTik,
-                    enabled = !isSyncingMikroTik && isMikroTikConfigured && isNetworkOnline,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    if (isSyncingMikroTik) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (isSyncingMikroTik) "مزامنة..." else "راوتر", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-
-        // Streamlined Real Network Integrity Health Score Card (Horizontal Title & Status)
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Top Row: Title, Horizontal Status Badge, and Percentage
+                // Middle Row: Animated Health Ring + Status Summary
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
+                    HealthGaugeRing(
+                        score = healthScore,
+                        accentColor = heroAccentColor,
+                        size = 76.dp,
+                        strokeWidth = 7.dp
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "مؤشر الكفاءة والاستقرار:",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.bodyMedium
+                            text = "مؤشر الكفاءة والاستقرار",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f)
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = healthStatusColor.copy(alpha = 0.12f)
+                        Text(
+                            text = healthStatusTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = heroAccentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = healthStatusDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+
+                // Action Buttons Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (!isScanning && isNetworkOnline) Color.White else Color.White.copy(alpha = 0.35f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isScanning && isNetworkOnline, onClick = onScanRealNetwork)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (isScanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = sem.heroStart
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Default.Radar,
+                                    contentDescription = null,
+                                    tint = sem.heroStart,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = healthStatusTitle,
-                                color = healthStatusColor,
-                                style = MaterialTheme.typography.labelSmall,
+                                text = if (isScanning) "جارٍ الفحص..." else "فحص الشبكة LAN",
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                color = sem.heroStart,
+                                maxLines = 1
                             )
                         }
                     }
 
-                    Text(
-                        text = "$healthScore%",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = healthStatusColor
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = if (!isSyncingMikroTik && isMikroTikConfigured && isNetworkOnline) 0.18f else 0.08f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                enabled = !isSyncingMikroTik && isMikroTikConfigured && isNetworkOnline,
+                                onClick = onSyncMikroTik
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isSyncingMikroTik) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Default.Sync,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = if (isMikroTikConfigured && isNetworkOnline) 1f else 0.55f),
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isSyncingMikroTik) "مزامنة..." else "مزامنة الراوتر",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White.copy(alpha = if (isMikroTikConfigured && isNetworkOnline) 1f else 0.55f),
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
 
-                // Horizontal Description
-                Text(
-                    text = healthStatusDesc,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-
-                // Compact Progress Bar
-                LinearProgressIndicator(
-                    progress = { healthScore / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = healthStatusColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-
-                // Real Metrics Breakdown Row in Compact Pills
+                // Bottom Hairline Stats Strip inside Hero Card
+                HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    RealMetricPill(label = "الأجهزة النشطة", value = "$connectedCount / $totalDevices")
-                    RealMetricPill(label = "نسبة التوفر", value = "$availabilityPercent%")
-                    RealMetricPill(
+                    HeroStatColumn("النشطة", "$connectedCount/$totalDevices", Color.White)
+                    HeroStatDivider()
+                    HeroStatColumn("التوفر", "$availabilityPercent%", Color.White)
+                    HeroStatDivider()
+                    HeroStatColumn(
                         label = "الانقطاع",
-                        value = if (!isNetworkOnline) "منقطع" else if (abnormalCount > 0) "$abnormalCount جهاز" else "سليم",
-                        color = if (!isNetworkOnline || abnormalCount > 0) Color(0xFFEF4444) else Color(0xFF10B981)
+                        value = if (!isNetworkOnline) "منقطع" else if (abnormalCount > 0) "$abnormalCount" else "سليم",
+                        color = if (!isNetworkOnline || abnormalCount > 0) Color(0xFFFCA5A5) else Color(0xFF6EE7B7)
                     )
-                    RealMetricPill(
+                    HeroStatDivider()
+                    HeroStatColumn(
                         label = "الراوتر",
                         value = if (!isNetworkOnline) "مفصول" else if (isMikroTikConfigured) "متصل" else "غير مهيأ",
-                        color = if (isNetworkOnline && isMikroTikConfigured) Color(0xFF10B981) else Color(0xFFF59E0B)
+                        color = if (isNetworkOnline && isMikroTikConfigured) Color(0xFF6EE7B7) else Color(0xFFFCD34D)
                     )
                 }
             }
         }
 
-        // 4 Statistical Summary Cards in Grid - Perfectly Uniform Height & Shape
+        // 2x2 Statistical Summary Cards Grid
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             DashboardMetricCard(
                 title = "الأجهزة المتصلة",
-                value = "$connectedCount جهاز",
+                value = "$connectedCount",
+                unit = "جهاز",
                 subtitle = "من إجمالي $totalDevices أجهزة",
                 icon = Icons.Default.Devices,
-                accentColor = Color(0xFF4F46E5),
+                accentColor = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f),
                 onClick = { onNavigateDevices("all") }
             )
             DashboardMetricCard(
-                title = "حركة البيانات الحالية",
-                value = "$formattedBandwidth Mbps",
-                subtitle = "سرعة التدفق الإجمالية",
+                title = "حركة البيانات",
+                value = formattedBandwidth,
+                unit = "Mbps",
+                subtitle = "معدل التدفق الحالي",
                 icon = Icons.Default.Speed,
-                accentColor = Color(0xFF0284C7),
+                accentColor = sem.info,
                 modifier = Modifier.weight(1f)
             )
         }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             DashboardMetricCard(
-                title = "نطاق العناوين (Subnet)",
-                value = "$usedIps / $subnetCapacity",
-                subtitle = "$usagePercent% مستخدم ($availableIps متاح)",
+                title = "نطاق Subnet",
+                value = "$usedIps/$subnetCapacity",
+                unit = "",
+                subtitle = "$usagePercent% مستخدم · $availableIps متاح",
                 icon = Icons.Default.PieChart,
-                accentColor = Color(0xFF7C3AED),
+                accentColor = sem.accentPurple,
+                progress = usedIps.toFloat() / subnetCapacity.toFloat(),
                 modifier = Modifier.weight(1f)
             )
             DashboardMetricCard(
-                title = "الأجهزة غير المستقرة",
-                value = "$abnormalCount جهاز",
-                subtitle = if (abnormalCount > 0) "يتطلب تدخلاً فورياً" else "الحالة مستقرة تماماً",
+                title = "غير مستقرة",
+                value = "$abnormalCount",
+                unit = "جهاز",
+                subtitle = if (abnormalCount > 0) "يتطلب متابعة فورية" else "جميع الأجهزة مستقرة",
                 icon = Icons.Default.Warning,
-                accentColor = if (abnormalCount > 0) Color(0xFFDC2626) else Color(0xFF10B981),
+                accentColor = if (abnormalCount > 0) sem.danger else sem.success,
                 modifier = Modifier.weight(1f),
                 onClick = { onNavigateDevices("abnormal") }
             )
         }
 
-        // Interactive Live Ping Tool (أداة فحص الاتصال التفاعلية - Ping IP) - Compact
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        // Interactive Live Ping Tool Card
+        AppCard(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.NetworkCheck,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        Column {
-                            Text("أداة فحص الاتصال الحي (Ping Tool)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "اختبار سرعة واستجابة أي عنوان IP محلياً",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+                CardSectionHeader(
+                    title = "أداة فحص الاتصال الحي (Ping)",
+                    subtitle = "اختبار استجابة وزمن وصول أي عنوان IP محلياً",
+                    icon = Icons.Default.NetworkCheck,
+                    tint = MaterialTheme.colorScheme.primary
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (pingTarget.isEmpty()) {
-                                Text(
-                                    "مثال: 192.168.1.1",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                    maxLines = 1
-                                )
-                            }
-                            BasicTextField(
-                                value = pingTarget,
-                                onValueChange = { pingTarget = it },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
+                    CompactInputBox(
+                        value = pingTarget,
+                        onValueChange = { pingTarget = it },
+                        placeholder = "مثال: 192.168.1.1",
+                        monospace = true,
+                        leadingIcon = Icons.Default.Dns,
+                        height = 44.dp,
+                        modifier = Modifier.weight(1f)
+                    )
 
                     Button(
                         onClick = {
@@ -465,9 +442,9 @@ fun DashboardScreen(
                             }
                         },
                         enabled = !isPinging && pingTarget.isNotBlank(),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.height(40.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                        modifier = Modifier.height(44.dp)
                     ) {
                         if (isPinging) {
                             CircularProgressIndicator(
@@ -476,54 +453,87 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                         } else {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("فحص", style = MaterialTheme.typography.labelMedium)
+                            Text("فحص", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
                 AnimatedVisibility(visible = pingResult != null) {
                     pingResult?.let { (ip, alive, latency) ->
-                        val resultColor = if (alive) Color(0xFF10B981) else Color(0xFFEF4444)
-                        Card(
-                            shape = RoundedCornerShape(10.dp),
-                            colors = CardDefaults.cardColors(containerColor = resultColor.copy(alpha = 0.08f)),
-                            border = BorderStroke(1.dp, resultColor.copy(alpha = 0.3f)),
+                        val resultColor = when {
+                            !alive -> sem.danger
+                            latency != null && latency > 150 -> sem.warning
+                            else -> sem.success
+                        }
+                        val resultBg = when {
+                            !alive -> sem.dangerContainer
+                            latency != null && latency > 150 -> sem.warningContainer
+                            else -> sem.successContainer
+                        }
+                        val resultFg = when {
+                            !alive -> sem.onDangerContainer
+                            latency != null && latency > 150 -> sem.onWarningContainer
+                            else -> sem.onSuccessContainer
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = resultBg,
+                            border = BorderStroke(1.dp, resultColor.copy(alpha = 0.30f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(
                                         imageVector = if (alive) Icons.Default.CheckCircle else Icons.Default.Cancel,
                                         contentDescription = null,
                                         tint = resultColor,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Text(
-                                        text = "$ip: " + (if (alive) "متصل ومستجيب" else "لا توجد استجابة"),
-                                        fontWeight = FontWeight.Bold,
-                                        color = resultColor,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
+                                    Column {
+                                        Text(
+                                            text = if (alive) "$ip · متصل ومستجيب" else "$ip · لا توجد استجابة",
+                                            fontWeight = FontWeight.Bold,
+                                            color = resultFg,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (pingTimestamp.isNotBlank()) {
+                                            Text(
+                                                text = "آخر فحص الساعة $pingTimestamp",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = resultFg.copy(alpha = 0.78f),
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
                                 }
                                 if (alive && latency != null) {
-                                    Text(
-                                        text = "$latency ms",
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = resultColor,
-                                        fontFamily = FontFamily.Monospace
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = resultColor.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "$latency ms",
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = resultFg,
+                                            fontFamily = FontFamily.Monospace,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -532,101 +542,84 @@ fun DashboardScreen(
             }
         }
 
-        // Quick Navigation Section - Compact Height (66.dp)
+        // Quick Navigation Shortcuts
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(66.dp)
-                    .clickable { onNavigateDevices("all") }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF4F46E5).copy(alpha = 0.12f),
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Devices, contentDescription = null, tint = Color(0xFF4F46E5), modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    Column {
-                        Text("قائمة الأجهزة", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                        Text("إدارة الأجهزة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(66.dp)
-                    .clickable { onNavigateMap("") }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF0284C7).copy(alpha = 0.12f),
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Map, contentDescription = null, tint = Color(0xFF0284C7), modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    Column {
-                        Text("خريطة الأجهزة", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                        Text("مواقع و GPS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
+            QuickNavCard(
+                title = "قائمة الأجهزة",
+                subtitle = "إدارة وفحص المنافذ",
+                icon = Icons.Default.Devices,
+                tint = MaterialTheme.colorScheme.primary,
+                onClick = { onNavigateDevices("all") },
+                modifier = Modifier.weight(1f)
+            )
+            QuickNavCard(
+                title = "خريطة الأجهزة",
+                subtitle = "مواقع GPS والتتبع",
+                icon = Icons.Default.Map,
+                tint = sem.info,
+                onClick = { onNavigateMap("") },
+                modifier = Modifier.weight(1f)
+            )
         }
+
+        Spacer(modifier = Modifier.height(4.dp))
     }
+}
+
+@Composable
+private fun HeroStatColumn(label: String, value: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            maxLines = 1
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.70f),
+            fontSize = 10.sp,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun HeroStatDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(24.dp)
+            .background(Color.White.copy(alpha = 0.16f))
+    )
 }
 
 @Composable
 private fun DashboardMetricCard(
     title: String,
     value: String,
+    unit: String,
     subtitle: String,
     icon: ImageVector,
     accentColor: Color,
+    progress: Float? = null,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
-            .height(112.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+    AppCard(
+        cornerRadius = 18.dp,
+        onClick = onClick,
+        modifier = modifier.height(116.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(11.dp),
+                .padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -636,70 +629,117 @@ private fun DashboardMetricCard(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TintedIconTile(
+                    icon = icon,
+                    tint = accentColor,
+                    size = 30.dp,
+                    iconSize = 16.dp,
+                    cornerRadius = 9.dp
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = value,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = accentColor.copy(alpha = 0.12f),
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = title,
-                            tint = accentColor,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                if (unit.isNotBlank()) {
+                    Text(
+                        text = unit,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
                 }
             }
 
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = accentColor,
-                maxLines = 1
-            )
-
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = accentColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun RealMetricPill(
-    label: String,
-    value: String,
-    color: Color = MaterialTheme.colorScheme.onSurface
+private fun QuickNavCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        modifier = Modifier.padding(vertical = 2.dp)
+    AppCard(
+        cornerRadius = 16.dp,
+        onClick = onClick,
+        modifier = modifier.height(68.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            TintedIconTile(
+                icon = icon,
+                tint = tint,
+                size = 38.dp,
+                iconSize = 19.dp,
+                cornerRadius = 11.dp
             )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = color
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                Icons.Default.ChevronLeft,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
             )
         }
     }

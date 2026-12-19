@@ -1,6 +1,5 @@
 package com.lanmanager.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,13 +22,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lanmanager.model.DeviceStatus
 import com.lanmanager.model.NetworkDevice
 import com.lanmanager.model.NetworkSettings
+import com.lanmanager.ui.components.AppCard
+import com.lanmanager.ui.components.LiveConnectionBadge
+import com.lanmanager.ui.theme.BrandTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -54,9 +56,11 @@ fun AiAssistantScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val clipboardManager = LocalClipboardManager.current
+    val sem = BrandTheme.colors
 
     var userInput by remember { mutableStateOf("") }
     var isGenerating by remember { mutableStateOf(false) }
+    var copiedMessageId by remember { mutableStateOf<String?>(null) }
 
     val initialMessages = remember {
         mutableStateListOf(
@@ -144,7 +148,7 @@ fun AiAssistantScreen(
 
         scope.launch {
             isGenerating = true
-            delay(500)
+            delay(450)
             initialMessages.add(AiChatMessage(sender = "ai", text = responseText))
             isGenerating = false
             listState.animateScrollToItem(initialMessages.size - 1)
@@ -154,29 +158,25 @@ fun AiAssistantScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Card(
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        // Refined Header Card
+        AppCard(cornerRadius = 16.dp, modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFF4F46E5), Color(0xFF06B6D4))
+                                listOf(BrandTheme.GradientStart, BrandTheme.GradientMid, BrandTheme.GradientEnd)
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -185,60 +185,65 @@ fun AiAssistantScreen(
                         imageVector = Icons.Default.AutoAwesome,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "مساعد شبكتي الذكي (LAN AI)",
+                        text = "مساعد شبكتي الذكي",
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
                     )
                     Text(
                         text = "تحليل أعطال MikroTik · م. راضي العيزري (771180895)",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 10.sp
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color(0xFF10B981).copy(alpha = 0.12f)
-                ) {
-                    Text(
-                        text = "نشط",
-                        color = Color(0xFF047857),
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
+                LiveConnectionBadge(isOnline = true, onlineLabel = "جاهز")
             }
         }
 
+        // Quick Prompts Horizontal Strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             quickPrompts.forEach { prompt ->
-                SuggestionChip(
-                    onClick = {
-                        initialMessages.add(AiChatMessage(sender = "user", text = prompt))
-                        generateAiResponse(prompt)
-                    },
-                    label = { Text(prompt, style = MaterialTheme.typography.labelSmall) },
-                    shape = RoundedCornerShape(8.dp),
-                    colors = SuggestionChipDefaults.suggestionChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                Surface(
+                    shape = RoundedCornerShape(11.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(11.dp))
+                        .clickable {
+                            if (!isGenerating) {
+                                initialMessages.add(AiChatMessage(sender = "user", text = prompt))
+                                generateAiResponse(prompt)
+                            }
+                        }
+                ) {
+                    Text(
+                        text = prompt,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        maxLines = 1
                     )
-                )
+                }
             }
         }
 
+        // Messages Feed
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -246,28 +251,61 @@ fun AiAssistantScreen(
                 .weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(initialMessages) { msg ->
+            items(initialMessages, key = { it.id }) { msg ->
                 val isUser = msg.sender == "user"
+                val isCopied = copiedMessageId == msg.id
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+                    horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    Card(
-                        shape = RoundedCornerShape(
-                            topStart = 14.dp,
-                            topEnd = 14.dp,
-                            bottomStart = if (isUser) 14.dp else 2.dp,
-                            bottomEnd = if (isUser) 2.dp else 14.dp
-                        ),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
-                        ),
+                    if (!isUser) {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 6.dp, bottom = 2.dp)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Psychology,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    val bubbleShape = RoundedCornerShape(
+                        topStart = 16.dp,
+                        topEnd = 16.dp,
+                        bottomStart = if (isUser) 16.dp else 4.dp,
+                        bottomEnd = if (isUser) 4.dp else 16.dp
+                    )
+
+                    Surface(
+                        shape = bubbleShape,
+                        color = if (isUser) Color.Transparent else MaterialTheme.colorScheme.surface,
                         border = if (!isUser) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                        modifier = Modifier.widthIn(max = 320.dp)
+                        modifier = Modifier
+                            .widthIn(max = 310.dp)
+                            .then(
+                                if (isUser) {
+                                    Modifier
+                                        .clip(bubbleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(BrandTheme.GradientStart, BrandTheme.GradientMid)
+                                            )
+                                        )
+                                } else Modifier
+                            )
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -275,23 +313,24 @@ fun AiAssistantScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (isUser) username else "مساعد شبكتي الذكي",
+                                    text = if (isUser) username else "مساعد شبكتي",
                                     fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isUser) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.primary
+                                    color = if (isUser) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = msg.timestamp,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isUser) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isUser) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 10.sp
                                 )
                             }
 
                             Text(
                                 text = msg.text,
                                 style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 16.sp
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 19.sp
                                 ),
                                 color = if (isUser) Color.White else MaterialTheme.colorScheme.onSurface
                             )
@@ -301,15 +340,29 @@ fun AiAssistantScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.End
                                 ) {
-                                    IconButton(
-                                        onClick = { clipboardManager.setText(AnnotatedString(msg.text)) },
-                                        modifier = Modifier.size(22.dp)
+                                    TextButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(msg.text))
+                                            copiedMessageId = msg.id
+                                            scope.launch {
+                                                delay(1800)
+                                                if (copiedMessageId == msg.id) copiedMessageId = null
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.ContentCopy,
+                                            imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                                             contentDescription = "نسخ النص",
                                             modifier = Modifier.size(13.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            tint = if (isCopied) sem.success else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isCopied) "تم النسخ" else "نسخ",
+                                            fontSize = 10.5.sp,
+                                            color = if (isCopied) sem.success else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -322,65 +375,81 @@ fun AiAssistantScreen(
             if (isGenerating) {
                 item {
                     Row(
-                        modifier = Modifier.padding(start = 8.dp),
+                        modifier = Modifier.padding(start = 34.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(13.dp),
+                            modifier = Modifier.size(14.dp),
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "المساعد يحلل بيانات الشبكة...",
+                            text = "جارٍ تحليل بيانات الشبكة وإعداد الرد...",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
         }
 
-        // Bottom Input Row - Modified height to 56.dp for better visibility
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // Bottom Composer Row
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            OutlinedTextField(
-                value = userInput,
-                onValueChange = { userInput = it },
-                placeholder = { Text("اسأل الذكاء الاصطناعي أو اطلب المساعدة...", fontSize = 11.5.sp) },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                shape = RoundedCornerShape(10.dp),
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(56.dp) // <-- التعديل الوحيد: كان 42.dp
-            )
-
-            IconButton(
-                onClick = {
-                    val text = userInput.trim()
-                    if (text.isNotBlank() && !isGenerating) {
-                        initialMessages.add(AiChatMessage(sender = "user", text = text))
-                        userInput = ""
-                        generateAiResponse(text)
-                    }
-                },
-                enabled = userInput.isNotBlank() && !isGenerating,
-                modifier = Modifier
-                    .size(56.dp) // <-- تم تكبير زر الإرسال أيضاً ليتناسب مع الحقل
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (userInput.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Send,
-                    contentDescription = "إرسال",
-                    tint = if (userInput.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                OutlinedTextField(
+                    value = userInput,
+                    onValueChange = { userInput = it },
+                    placeholder = { Text("اسأل المساعد أو اطلب أوامر MikroTik...", fontSize = 12.5.sp) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
                 )
+
+                val canSend = userInput.isNotBlank() && !isGenerating
+                IconButton(
+                    onClick = {
+                        val text = userInput.trim()
+                        if (text.isNotBlank() && !isGenerating) {
+                            initialMessages.add(AiChatMessage(sender = "user", text = text))
+                            userInput = ""
+                            generateAiResponse(text)
+                        }
+                    },
+                    enabled = canSend,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (canSend) Brush.linearGradient(listOf(BrandTheme.GradientStart, BrandTheme.GradientEnd))
+                            else Brush.linearGradient(listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surfaceVariant))
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Send,
+                        contentDescription = "إرسال",
+                        tint = if (canSend) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }

@@ -3,6 +3,9 @@ package com.lanmanager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -50,7 +53,10 @@ import androidx.core.content.ContextCompat
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.SetOptions
 import com.lanmanager.data.StableIdentity
+import com.lanmanager.ui.components.BrandLogoMark
+import com.lanmanager.ui.components.LiveConnectionBadge
 import com.lanmanager.ui.screens.*
+import com.lanmanager.ui.theme.BrandTheme
 import com.lanmanager.ui.theme.LanManagerTheme
 import com.lanmanager.utils.MediaUtils
 import com.lanmanager.utils.NotificationHelper
@@ -423,178 +429,277 @@ fun LanManagerApp(
         val focusedDevice = devices.find { it.id == focusedDeviceId } ?: devices.firstOrNull()
         val pendingRequestsCount = approvalRequests.count { it.status == RequestStatus.PENDING }
 
+        val sem = BrandTheme.colors
+        val performLogout = {
+            val sid = StableIdentity.getStableUserId(context, activeSession.username)
+            ShabakatiMessagingService.removeCurrentUserToken(context, sid)
+            LocalStorage.clearActiveUserIdentity(context)
+            session = null
+        }
+
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(
-                    navigationIcon = {
-                        if (selectedTab == BottomTab.SETTINGS || selectedTab == BottomTab.PROFILE) {
-                            IconButton(onClick = { selectedTab = BottomTab.HOME }) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "الرجوع للرئيسية", tint = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    },
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(Brush.linearGradient(listOf(Color(0xFF4F46E5), Color(0xFF06B6D4))))
-                                    .padding(2.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.app_icon),
-                                    contentDescription = "شـبـكـتـي",
-                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
-                                )
-                            }
-                            Column {
-                                Text("شـبـكـتـي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("إدارة ومراقبة الشبكة المحلية", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    },
-                    actions = {
-                        if (!isNetworkOnline) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFEF4444).copy(alpha = 0.15f),
-                                modifier = Modifier.padding(end = 4.dp)
-                            ) {
-                                Row(modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444)))
-                                    Text("غير متصل", style = MaterialTheme.typography.labelSmall, color = Color(0xFFEF4444), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        navigationIcon = {
+                            if (selectedTab == BottomTab.SETTINGS || selectedTab == BottomTab.PROFILE) {
+                                IconButton(onClick = { selectedTab = BottomTab.HOME }) {
+                                    Icon(
+                                        Icons.Default.ArrowBack,
+                                        contentDescription = "الرجوع للرئيسية",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
                             }
-                        }
-
-                        val isAdm = activeSession.role == UserRole.ADMIN
-                        val chipColor = if (isAdm) Color(0xFF4F46E5) else Color(0xFFD97706)
-                        val topBarAvatarBitmap = remember(currentAvatarBase64) {
-                            MediaUtils.decodeBase64BitmapSafe(currentAvatarBase64)
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (selectedTab == BottomTab.PROFILE) chipColor.copy(alpha = 0.22f) else chipColor.copy(alpha = 0.12f),
-                            modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable { selectedTab = BottomTab.PROFILE }.padding(end = 2.dp)
-                        ) {
+                        },
+                        title = {
                             Row(
-                                modifier = Modifier.padding(start = 4.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(chipColor.copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (topBarAvatarBitmap != null) {
-                                        Image(
-                                            bitmap = topBarAvatarBitmap.asImageBitmap(),
-                                            contentDescription = currentDisplayName,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Text(
-                                            text = currentDisplayName.trim().take(1).uppercase().ifBlank { "م" },
-                                            color = chipColor,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp
-                                        )
-                                    }
+                                BrandLogoMark(size = 36.dp, cornerRadius = 11.dp)
+                                Column {
+                                    Text(
+                                        "شـبـكـتـي",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        "إدارة ومراقبة الشبكة المحلية",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Text(
-                                    currentDisplayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = chipColor,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 86.dp)
+                            }
+                        },
+                        actions = {
+                            if (!isNetworkOnline) {
+                                LiveConnectionBadge(
+                                    isOnline = false,
+                                    offlineLabel = "غير متصل",
+                                    modifier = Modifier.padding(end = 6.dp)
                                 )
                             }
-                        }
 
-                        IconButton(onClick = { selectedTab = BottomTab.SETTINGS }) {
-                            BadgedBox(badge = {
-                                if (isAdmin && pendingRequestsCount > 0) {
-                                    Badge(containerColor = Color(0xFFEF4444), contentColor = Color.White) { Text("$pendingRequestsCount", fontWeight = FontWeight.Bold) }
+                            val isAdm = activeSession.role == UserRole.ADMIN
+                            val chipColor = if (isAdm) MaterialTheme.colorScheme.primary else sem.warning
+                            val topBarAvatarBitmap = remember(currentAvatarBase64) {
+                                MediaUtils.decodeBase64BitmapSafe(currentAvatarBase64)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selectedTab == BottomTab.PROFILE) chipColor.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selectedTab == BottomTab.PROFILE) chipColor.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { selectedTab = BottomTab.PROFILE }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 4.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(chipColor.copy(alpha = 0.18f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (topBarAvatarBitmap != null) {
+                                            Image(
+                                                bitmap = topBarAvatarBitmap.asImageBitmap(),
+                                                contentDescription = currentDisplayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = currentDisplayName.trim().take(1).uppercase().ifBlank { "م" },
+                                                color = chipColor,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        currentDisplayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 78.dp)
+                                    )
                                 }
-                            }) {
-                                Icon(Icons.Default.Settings, contentDescription = "الإعدادات", tint = if (selectedTab == BottomTab.SETTINGS) Color(0xFF4F46E5) else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                            }
+
+                            IconButton(onClick = { selectedTab = BottomTab.SETTINGS }) {
+                                BadgedBox(badge = {
+                                    if (isAdmin && pendingRequestsCount > 0) {
+                                        Badge(containerColor = sem.danger, contentColor = Color.White) {
+                                            Text("$pendingRequestsCount", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }) {
+                                    Icon(
+                                        Icons.Default.Settings,
+                                        contentDescription = "الإعدادات",
+                                        tint = if (selectedTab == BottomTab.SETTINGS) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
-                    }
-                )
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+                }
             },
             bottomBar = {
                 val primaryTabs = listOf(BottomTab.HOME, BottomTab.DEVICES, BottomTab.MAP, BottomTab.AI, BottomTab.CHAT)
-                Surface(
-                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-                    color = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFF1E1B4B),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp, modifier = Modifier.height(72.dp)) {
-                        primaryTabs.forEach { tab ->
-                            val isSelected = selectedTab == tab
-                            NavigationBarItem(
-                                selected = isSelected,
-                                onClick = { selectedTab = tab },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color.White, selectedTextColor = Color(0xFF38BDF8), indicatorColor = Color(0xFF4F46E5),
-                                    unselectedIconColor = Color(0xFF94A3B8), unselectedTextColor = Color(0xFF64748B)
-                                ),
-                                icon = {
-                                    BadgedBox(badge = {
-                                        if (tab == BottomTab.DEVICES && devices.isNotEmpty()) {
-                                            Badge(containerColor = Color(0xFF0284C7), contentColor = Color.White) { Text("${devices.size}", fontWeight = FontWeight.Bold) }
-                                        } else if (tab == BottomTab.CHAT && unreadCommunityCount > 0) {
-                                            Badge(
-                                                containerColor = Color(0xFFEF4444),
-                                                contentColor = Color.White,
-                                                modifier = Modifier.height(14.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (unreadCommunityCount > 99) "99+" else "$unreadCommunityCount",
-                                                    fontSize = 8.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = sem.navBarBorder, thickness = 1.dp)
+                    Surface(
+                        color = sem.navBarContainer,
+                        shadowElevation = if (sem.isDark) 0.dp else 6.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        NavigationBar(
+                            containerColor = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier.height(70.dp)
+                        ) {
+                            primaryTabs.forEach { tab ->
+                                val isSelected = selectedTab == tab
+                                NavigationBarItem(
+                                    selected = isSelected,
+                                    onClick = { selectedTab = tab },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = sem.navBarSelectedContent,
+                                        selectedTextColor = sem.navBarSelectedContent,
+                                        indicatorColor = sem.navBarIndicator,
+                                        unselectedIconColor = sem.navBarUnselectedContent,
+                                        unselectedTextColor = sem.navBarUnselectedContent
+                                    ),
+                                    icon = {
+                                        BadgedBox(badge = {
+                                            if (tab == BottomTab.DEVICES && devices.isNotEmpty()) {
+                                                Badge(containerColor = sem.info, contentColor = Color.White) {
+                                                    Text("${devices.size}", fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                                }
+                                            } else if (tab == BottomTab.CHAT && unreadCommunityCount > 0) {
+                                                Badge(
+                                                    containerColor = sem.danger,
+                                                    contentColor = Color.White,
+                                                    modifier = Modifier.height(15.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (unreadCommunityCount > 99) "99+" else "$unreadCommunityCount",
+                                                        fontSize = 8.5.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
                                             }
+                                        }) {
+                                            Icon(tab.icon, contentDescription = tab.label, modifier = Modifier.size(21.dp))
                                         }
-                                    }) {
-                                        Icon(tab.icon, contentDescription = tab.label, modifier = Modifier.size(22.dp))
+                                    },
+                                    label = {
+                                        Text(
+                                            tab.label,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                },
-                                label = { Text(tab.label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, style = MaterialTheme.typography.labelSmall) }
-                            )
+                                )
+                            }
                         }
                     }
                 }
             }
         ) { innerPadding ->
-            Surface(modifier = Modifier.fillMaxSize().padding(innerPadding), color = MaterialTheme.colorScheme.background) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                color = MaterialTheme.colorScheme.background
+            ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (licenseStatus.isTrialActive) {
-                        Surface(color = Color(0xFFF59E0B).copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
-                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.HourglassTop, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(14.dp))
-                                    Text("نسخة تجريبية: متبقي ${licenseStatus.remainingDays} يوم (${licenseStatus.remainingHours} ساعة)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB45309), fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                        Surface(
+                            color = sem.warningContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.HourglassTop,
+                                            contentDescription = null,
+                                            tint = sem.warning,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            "نسخة تجريبية: متبقي ${licenseStatus.remainingDays} يوم (${licenseStatus.remainingHours} ساعة)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = sem.onWarningContainer,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { selectedTab = BottomTab.SETTINGS },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(24.dp)
+                                    ) {
+                                        Text(
+                                            "تفعيل الآن",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = sem.warning,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
-                                TextButton(onClick = { selectedTab = BottomTab.SETTINGS }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
-                                    Text("تفعيل الآن", fontSize = 10.5.sp, color = Color(0xFFD97706), fontWeight = FontWeight.Bold)
-                                }
+                                HorizontalDivider(color = sem.warningBorder.copy(alpha = 0.6f), thickness = 1.dp)
                             }
                         }
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when (selectedTab) {
+                    Crossfade(
+                        targetState = selectedTab,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "tab_transition",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) { currentTab ->
+                        when (currentTab) {
                             BottomTab.HOME -> DashboardScreen(
                                 devices = devices, username = currentDisplayName, subnetStatusText = subnetStatusText,
                                 isScanning = isScanning, isSyncingMikroTik = isSyncingMikroTik,
@@ -701,12 +806,7 @@ fun LanManagerApp(
                             BottomTab.PROFILE -> ProfileScreen(
                                 session = activeSession,
                                 devices = devices,
-                                onLogout = {
-                                    val sid = StableIdentity.getStableUserId(context, activeSession.username)
-                                    ShabakatiMessagingService.removeCurrentUserToken(context, sid)
-                                    LocalStorage.clearActiveUserIdentity(context)
-                                    session = null
-                                }
+                                onLogout = performLogout
                             )
 
                             BottomTab.SETTINGS -> SettingsScreen(
@@ -733,7 +833,7 @@ fun LanManagerApp(
                                     if (isAdmin) updateRequests(approvalRequests.map { if (it.id == reqId) it.copy(status = RequestStatus.REJECTED) else it })
                                 },
                                 onDevicesUpdated = { newDevices -> updateDevices(newDevices) },
-                                onLogout = { session = null },
+                                onLogout = performLogout,
                                 licenseStatus = licenseStatus,
                                 onRefreshLicense = { licenseStatus = LicenseManager.checkLicenseStatus(context) }
                             )

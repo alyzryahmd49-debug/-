@@ -3,9 +3,7 @@ package com.lanmanager.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,7 +11,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,16 +20,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lanmanager.data.LocalStorage
 import com.lanmanager.model.*
 import com.lanmanager.network.LanScanner
+import com.lanmanager.ui.components.AppCard
+import com.lanmanager.ui.components.CompactInputBox
+import com.lanmanager.ui.components.CompactWarningBanner
+import com.lanmanager.ui.components.DetailInfoRow
+import com.lanmanager.ui.components.FeedbackBanner
+import com.lanmanager.ui.components.LiveConnectionBadge
+import com.lanmanager.ui.components.TintedIconTile
+import com.lanmanager.ui.theme.BrandTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,7 +56,7 @@ private fun getCategoryColor(cat: DeviceCategory): Color = when (cat) {
     DeviceCategory.AP -> Color(0xFF7C3AED)
     DeviceCategory.SWITCH -> Color(0xFF0D9488)
     DeviceCategory.SERVER -> Color(0xFFEA580C)
-    DeviceCategory.ENDPOINT -> Color(0xFF4B5563)
+    DeviceCategory.ENDPOINT -> Color(0xFF475569)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +77,7 @@ fun DevicesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val sem = BrandTheme.colors
     val isAdmin = userRole == UserRole.ADMIN
 
     var searchQuery by remember { mutableStateOf("") }
@@ -87,6 +93,7 @@ fun DevicesScreen(
     var pingingDeviceId by remember { mutableStateOf<String?>(null) }
 
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
+    var feedbackTone by remember { mutableStateOf("info") }
 
     // فحص الشبكة تلقائياً عند فتح الشاشة (لمقارنة بصمة الشبكة)
     LaunchedEffect(Unit) {
@@ -95,13 +102,12 @@ fun DevicesScreen(
         if (info != null) {
             val currentFingerprint = "${info.subnetPrefix}_${info.gatewayIp ?: ""}"
             if (savedFingerprint.isNotBlank() && savedFingerprint != currentFingerprint) {
-                // الشبكة تغيرت: امسح الأجهزة القديمة وافحص الشبكة الجديدة
                 LocalStorage.saveNetworkFingerprint(context, currentFingerprint)
                 onClearDevices()
+                feedbackTone = "info"
                 feedbackMessage = "تم اكتشاف شبكة جديدة: ${info.subnetPrefix}.0/24 · جارٍ الفحص..."
                 onSyncMikroTik()
             } else if (savedFingerprint.isBlank()) {
-                // أول فحص: احفظ البصمة
                 LocalStorage.saveNetworkFingerprint(context, currentFingerprint)
             }
         }
@@ -121,307 +127,544 @@ fun DevicesScreen(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         AnimatedVisibility(visible = feedbackMessage != null) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(feedbackMessage ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    IconButton(onClick = { feedbackMessage = null }, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "إغلاق", modifier = Modifier.size(16.dp))
-                    }
-                }
+            feedbackMessage?.let { msg ->
+                FeedbackBanner(
+                    message = msg,
+                    tone = feedbackTone,
+                    onDismiss = { feedbackMessage = null }
+                )
             }
         }
 
         if (!isMikroTikConfigured && devices.isEmpty()) {
-            Card(
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB)),
-                border = BorderStroke(1.dp, Color(0xFFFDE68A)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(15.dp))
-                    Text("تكوين إعدادات راوتر MikroTik لجلب الأجهزة الحقيقية", style = MaterialTheme.typography.labelSmall, color = Color(0xFF92400E), modifier = Modifier.weight(1f))
-                    TextButton(onClick = onNavigateSettings, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
-                        Text("الإعدادات", color = Color(0xFFD97706), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
+            CompactWarningBanner(
+                message = "تكوين إعدادات راوتر MikroTik لجلب الأجهزة الحقيقية",
+                actionLabel = "الإعدادات",
+                onAction = onNavigateSettings
+            )
         }
 
+        // Clean Header Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text("أجهزة الشبكة (${filteredDevices.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(if (isAdmin) "صلاحيات كاملة للتحكم والتعديل" else "وضع الفني (يتطلب موافقة المدير)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "أجهزة الشبكة (${filteredDevices.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = if (isAdmin) "صلاحيات كاملة للتحكم وإدارة الواجهات" else "وضع الفني · التعديلات تتطلب موافقة المسؤول",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 FilledTonalIconButton(
                     onClick = {
+                        feedbackTone = "info"
                         feedbackMessage = "جارٍ فحص وتحديث قائمة الأجهزة بالشبكة..."
                         onSyncMikroTik()
                     },
                     enabled = !isSyncing,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     if (isSyncing) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     } else {
-                        Icon(Icons.Default.Refresh, contentDescription = "مزامنة وتحديث الأجهزة", modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "مزامنة وتحديث الأجهزة",
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
 
                 Button(
                     onClick = { showAddDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.height(38.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier.height(40.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (isAdmin) "إضافة" else "طلب إضافة", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth().height(38.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            "بحث بالاسم، IP، أو MAC...",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            maxLines = 1
-                        )
-                    }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth()
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        if (isAdmin) "إضافة" else "طلب إضافة",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
                     )
                 }
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(22.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "مسح", modifier = Modifier.size(14.dp))
-                    }
-                }
             }
         }
 
+        // Non-clipping Search Bar
+        CompactInputBox(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = "بحث بالاسم، عنوان IP، MAC، أو الشركة...",
+            leadingIcon = Icons.Default.Search,
+            height = 44.dp,
+            modifier = Modifier.fillMaxWidth(),
+            trailing = if (searchQuery.isNotEmpty()) {
+                {
+                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "مسح", modifier = Modifier.size(16.dp))
+                    }
+                }
+            } else null
+        )
+
+        // Filter Chips Strip
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             FilterChip(
                 selected = selectedCategory == null && selectedStatus == null,
                 onClick = { selectedCategory = null; selectedStatus = null },
-                label = { Text("الكل", style = MaterialTheme.typography.labelSmall) }
+                label = { Text("الكل (${devices.size})", style = MaterialTheme.typography.labelSmall) },
+                shape = RoundedCornerShape(10.dp)
             )
             FilterChip(
                 selected = selectedStatus == DeviceStatus.ONLINE,
-                onClick = { selectedStatus = if (selectedStatus == DeviceStatus.ONLINE) null else DeviceStatus.ONLINE },
-                label = { Text("متصلة (${devices.count { it.status == DeviceStatus.ONLINE }})", style = MaterialTheme.typography.labelSmall) },
-                leadingIcon = { Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF10B981))) }
+                onClick = {
+                    selectedStatus = if (selectedStatus == DeviceStatus.ONLINE) null else DeviceStatus.ONLINE
+                },
+                label = {
+                    Text(
+                        "متصلة (${devices.count { it.status == DeviceStatus.ONLINE }})",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                leadingIcon = {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(sem.success)
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
             )
             FilterChip(
                 selected = selectedStatus == DeviceStatus.ABNORMAL,
-                onClick = { selectedStatus = if (selectedStatus == DeviceStatus.ABNORMAL) null else DeviceStatus.ABNORMAL },
-                label = { Text("غير مستقرة (${devices.count { it.status == DeviceStatus.ABNORMAL }})", style = MaterialTheme.typography.labelSmall) },
-                leadingIcon = { Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444))) }
+                onClick = {
+                    selectedStatus = if (selectedStatus == DeviceStatus.ABNORMAL) null else DeviceStatus.ABNORMAL
+                },
+                label = {
+                    Text(
+                        "غير مستقرة (${devices.count { it.status == DeviceStatus.ABNORMAL }})",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                leadingIcon = {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(sem.danger)
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
             )
             DeviceCategory.entries.forEach { cat ->
                 FilterChip(
                     selected = selectedCategory == cat,
                     onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-                    label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) }
+                    label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) },
+                    shape = RoundedCornerShape(10.dp)
                 )
             }
         }
 
         if (filteredDevices.isEmpty()) {
-            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.DevicesOther, contentDescription = null, modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
-                    Text(if (devices.isEmpty()) "لم يتم العثور على أجهزة بعد" else "لا توجد نتائج مطابقة للبحث", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    TintedIconTile(
+                        icon = Icons.Default.DevicesOther,
+                        tint = MaterialTheme.colorScheme.primary,
+                        size = 64.dp,
+                        iconSize = 30.dp,
+                        cornerRadius = 18.dp
+                    )
+                    Text(
+                        text = if (devices.isEmpty()) "لم يتم العثور على أجهزة بعد" else "لا توجد نتائج مطابقة للبحث",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (devices.isEmpty()) "قم بمزامنة الراوتر أو فحص الشبكة المحلية لاكتشاف الأجهزة المتصلة." else "جرّب تعديل كلمات البحث أو إزالة الفلاتر.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (devices.isEmpty() && isMikroTikConfigured) {
-                        Button(onClick = onSyncMikroTik, shape = RoundedCornerShape(12.dp)) { Text("مزامنة وجلب الأجهزة من الراوتر") }
+                        Button(
+                            onClick = onSyncMikroTik,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("مزامنة وجلب الأجهزة من الراوتر")
+                        }
                     }
                 }
             }
         } else {
             val listState = rememberLazyListState()
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(filteredDevices, key = { it.id }) { device ->
-                        DeviceCard(
-                            device = device,
-                            isAdmin = isAdmin,
-                            pingResult = pingStates[device.id],
-                            isPinging = pingingDeviceId == device.id,
-                            onPing = {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(filteredDevices, key = { it.id }) { device ->
+                    DeviceCard(
+                        device = device,
+                        isAdmin = isAdmin,
+                        pingResult = pingStates[device.id],
+                        isPinging = pingingDeviceId == device.id,
+                        onPing = {
+                            scope.launch {
+                                pingingDeviceId = device.id
+                                val (alive, latency) = LanScanner.pingHost(device.ipAddress)
+                                pingStates = pingStates + (device.id to Pair(alive, latency))
+                                pingingDeviceId = null
+                            }
+                        },
+                        onLocate = { onLocateDevice(device.id) },
+                        onEdit = { editingDevice = device },
+                        onDelete = { deletingDevice = device },
+                        onCardClick = { onLocateDevice(device.id) },
+                        onDetailsClick = { inspectingDevice = device },
+                        onToggleInterface = { enable ->
+                            val iface = device.interfaceName ?: device.name
+                            if (onToggleInterface != null) {
                                 scope.launch {
-                                    pingingDeviceId = device.id
-                                    val (alive, latency) = LanScanner.pingHost(device.ipAddress)
-                                    pingStates = pingStates + (device.id to Pair(alive, latency))
-                                    pingingDeviceId = null
-                                }
-                            },
-                            onLocate = { onLocateDevice(device.id) },
-                            onEdit = { editingDevice = device },
-                            onDelete = { deletingDevice = device },
-                            onCardClick = { onLocateDevice(device.id) },
-                            onDetailsClick = { inspectingDevice = device },
-                            onToggleInterface = { enable ->
-                                val iface = device.interfaceName ?: device.name
-                                if (onToggleInterface != null) {
-                                    scope.launch {
-                                        val res = onToggleInterface(iface, enable)
-                                        if (res.isSuccess) feedbackMessage = "تم ${if (enable) "تشغيل" else "إيقاف"} الواجهة $iface بنجاح"
-                                        else feedbackMessage = "تعذر تنفيذ الأمر: ${res.exceptionOrNull()?.message}"
+                                    val res = onToggleInterface(iface, enable)
+                                    if (res.isSuccess) {
+                                        feedbackTone = "success"
+                                        feedbackMessage = "تم ${if (enable) "تشغيل" else "إيقاف"} الواجهة $iface بنجاح"
+                                    } else {
+                                        feedbackTone = "error"
+                                        feedbackMessage = "تعذر تنفيذ الأمر: ${res.exceptionOrNull()?.message}"
                                     }
                                 }
                             }
-                        )
-                    }
+                        }
+                    )
                 }
+                item { Spacer(modifier = Modifier.height(4.dp)) }
             }
         }
     }
 
     inspectingDevice?.let { dev ->
-        DeviceDetailsDialog(device = dev, onDismiss = { inspectingDevice = null }, onLocateOnMap = { inspectingDevice = null; onLocateDevice(dev.id) })
+        DeviceDetailsDialog(
+            device = dev,
+            onDismiss = { inspectingDevice = null },
+            onLocateOnMap = {
+                inspectingDevice = null
+                onLocateDevice(dev.id)
+            }
+        )
     }
     if (showAddDialog) {
-        DeviceFormDialog(title = if (isAdmin) "إضافة جهاز شبكة جديد" else "طلب إضافة جهاز جديد", initialDevice = null, isAdmin = isAdmin, onDismiss = { showAddDialog = false }, onSave = { newDev -> onAddOrRequestDevice(newDev); showAddDialog = false; feedbackMessage = if (isAdmin) "تمت إضافة الجهاز بنجاح" else "تم إرسال طلب الإضافة إلى مدير النظام" })
+        DeviceFormDialog(
+            title = if (isAdmin) "إضافة جهاز شبكة جديد" else "طلب إضافة جهاز جديد",
+            initialDevice = null,
+            isAdmin = isAdmin,
+            onDismiss = { showAddDialog = false },
+            onSave = { newDev ->
+                onAddOrRequestDevice(newDev)
+                showAddDialog = false
+                feedbackTone = "success"
+                feedbackMessage = if (isAdmin) "تمت إضافة الجهاز بنجاح" else "تم إرسال طلب الإضافة إلى مدير النظام"
+            }
+        )
     }
     editingDevice?.let { dev ->
-        DeviceFormDialog(title = if (isAdmin) "تعديل بيانات الجهاز" else "طلب تعديل الجهاز", initialDevice = dev, isAdmin = isAdmin, onDismiss = { editingDevice = null }, onSave = { updatedDev -> onEditOrRequestDevice(updatedDev); editingDevice = null; feedbackMessage = if (isAdmin) "تم تحديث الجهاز بنجاح" else "تم إرسال طلب التعديل إلى مدير النظام" })
+        DeviceFormDialog(
+            title = if (isAdmin) "تعديل بيانات الجهاز" else "طلب تعديل الجهاز",
+            initialDevice = dev,
+            isAdmin = isAdmin,
+            onDismiss = { editingDevice = null },
+            onSave = { updatedDev ->
+                onEditOrRequestDevice(updatedDev)
+                editingDevice = null
+                feedbackTone = "success"
+                feedbackMessage = if (isAdmin) "تم تحديث الجهاز بنجاح" else "تم إرسال طلب التعديل إلى مدير النظام"
+            }
+        )
     }
     deletingDevice?.let { dev ->
-        AlertDialog(onDismissRequest = { deletingDevice = null }, title = { Text("تأكيد حذف الجهاز") }, text = { Text("هل أنت متأكد من حذف الجهاز '${dev.name}' (${dev.ipAddress}) نهائياً؟") }, confirmButton = { Button(onClick = { onDeleteDevice(dev.id); deletingDevice = null; feedbackMessage = "تم حذف الجهاز بنجاح" }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("حذف") } }, dismissButton = { TextButton(onClick = { deletingDevice = null }) { Text("إلغاء") } })
+        AlertDialog(
+            onDismissRequest = { deletingDevice = null },
+            icon = {
+                Icon(
+                    Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("تأكيد حذف الجهاز", fontWeight = FontWeight.Bold) },
+            text = { Text("هل أنت متأكد من حذف الجهاز '${dev.name}' (${dev.ipAddress}) نهائياً؟") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteDevice(dev.id)
+                        deletingDevice = null
+                        feedbackTone = "info"
+                        feedbackMessage = "تم حذف الجهاز بنجاح"
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("حذف")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingDevice = null }) { Text("إلغاء") }
+            }
+        )
     }
 }
 
 @Composable
 private fun DeviceCard(
-    device: NetworkDevice, isAdmin: Boolean, pingResult: Pair<Boolean, Long?>?, isPinging: Boolean,
-    onPing: () -> Unit, onLocate: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit,
-    onCardClick: () -> Unit, onDetailsClick: () -> Unit, onToggleInterface: (Boolean) -> Unit
+    device: NetworkDevice,
+    isAdmin: Boolean,
+    pingResult: Pair<Boolean, Long?>?,
+    isPinging: Boolean,
+    onPing: () -> Unit,
+    onLocate: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onCardClick: () -> Unit,
+    onDetailsClick: () -> Unit,
+    onToggleInterface: (Boolean) -> Unit
 ) {
+    val sem = BrandTheme.colors
     val isOnline = device.status == DeviceStatus.ONLINE
-    val statusColor = if (isOnline) Color(0xFF10B981) else Color(0xFFEF4444)
+    val catColor = getCategoryColor(device.category)
     val isMikroTikIface = device.interfaceName != null || device.role.contains("واجهة", ignoreCase = true)
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onCardClick)
+    AppCard(
+        cornerRadius = 18.dp,
+        onClick = onCardClick,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(shape = RoundedCornerShape(10.dp), color = getCategoryColor(device.category).copy(alpha = 0.12f), modifier = Modifier.size(32.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(getCategoryIcon(device.category), contentDescription = null, tint = getCategoryColor(device.category), modifier = Modifier.size(20.dp))
-                    }
-                }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Top Row: Category Icon + Title/Meta + Status Badge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TintedIconTile(
+                    icon = getCategoryIcon(device.category),
+                    tint = catColor,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    cornerRadius = 12.dp
+                )
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(device.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                            Text(device.vendor, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    Text(
+                        text = device.name,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${device.vendor} · ${device.role} · ${device.location}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                LiveConnectionBadge(
+                    isOnline = isOnline,
+                    onlineLabel = "متصل",
+                    offlineLabel = "غير متصل"
+                )
+            }
+
+            // Network Address Strip
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "IP ${device.ipAddress}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = device.macAddress,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (pingResult != null) {
+                        val (alive, latency) = pingResult
+                        val pingColor = if (alive) sem.success else sem.danger
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = pingColor.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = if (alive) "${latency ?: 1} ms" else "انقطاع",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = pingColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
-                    Text("${device.role} · ${device.location}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(statusColor))
-                    Text(if (isOnline) "متصل" else "غير متصل", style = MaterialTheme.typography.labelSmall, color = statusColor, fontWeight = FontWeight.Bold)
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("IP: ${device.ipAddress}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-                    Text("MAC: ${device.macAddress}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Actions Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(
+                        onClick = onPing,
+                        enabled = !isPinging,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        if (isPinging) {
+                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp)
+                        } else {
+                            Icon(Icons.Default.NetworkPing, contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Ping", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onLocate,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("الخريطة", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
                 }
-                if (pingResult != null) {
-                    val (alive, latency) = pingResult
-                    Text(if (alive) "${latency ?: 1} ms" else "انقطاع", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (alive) Color(0xFF10B981) else Color(0xFFEF4444))
-                }
-            }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilledTonalButton(onClick = onPing, enabled = !isPinging, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.height(34.dp)) {
-                        if (isPinging) CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                        else Icon(Icons.Default.NetworkPing, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Ping", style = MaterialTheme.typography.labelSmall)
-                    }
-                    OutlinedButton(onClick = onLocate, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), modifier = Modifier.height(34.dp)) {
-                        Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("الخريطة", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
                 if (isAdmin && isMikroTikIface) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(if (isOnline) "إيقاف" else "تشغيل", style = MaterialTheme.typography.labelSmall)
-                        Switch(checked = isOnline, onCheckedChange = { onToggleInterface(it) }, modifier = Modifier.height(28.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            if (isOnline) "إيقاف" else "تشغيل",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Switch(
+                            checked = isOnline,
+                            onCheckedChange = { onToggleInterface(it) },
+                            modifier = Modifier.height(28.dp)
+                        )
                     }
                 }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    IconButton(onClick = onDetailsClick, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Info, contentDescription = "تفاصيل وفحص المنافذ", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
-                    IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Edit, contentDescription = "تعديل", modifier = Modifier.size(18.dp)) }
-                    if (isAdmin) { IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) } }
+                    IconButton(onClick = onDetailsClick, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Default.Info,
+                            contentDescription = "تفاصيل وفحص المنافذ",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "تعديل",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    if (isAdmin) {
+                        IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "حذف",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -429,10 +672,24 @@ private fun DeviceCard(
 }
 
 @Composable
-private fun DeviceDetailsDialog(device: NetworkDevice, onDismiss: () -> Unit, onLocateOnMap: () -> Unit) {
+private fun DeviceDetailsDialog(
+    device: NetworkDevice,
+    onDismiss: () -> Unit,
+    onLocateOnMap: () -> Unit
+) {
     val scope = rememberCoroutineScope()
+    val sem = BrandTheme.colors
     var isScanningPorts by remember { mutableStateOf(false) }
     var openPorts by remember { mutableStateOf<List<Int>?>(null) }
+
+    fun portLabel(port: Int): String = when (port) {
+        80 -> "80 · HTTP"
+        443 -> "443 · HTTPS"
+        8728 -> "8728 · API"
+        22 -> "22 · SSH"
+        53 -> "53 · DNS"
+        else -> port.toString()
+    }
 
     fun checkCommonPorts() {
         scope.launch {
@@ -440,7 +697,12 @@ private fun DeviceDetailsDialog(device: NetworkDevice, onDismiss: () -> Unit, on
             val ports = listOf(80, 443, 8728, 22, 53)
             val found = withContext(Dispatchers.IO) {
                 ports.filter { port ->
-                    runCatching { Socket().use { s -> s.connect(InetSocketAddress(device.ipAddress, port), 250); true } }.getOrDefault(false)
+                    runCatching {
+                        Socket().use { s ->
+                            s.connect(InetSocketAddress(device.ipAddress, port), 250)
+                            true
+                        }
+                    }.getOrDefault(false)
                 }
             }
             openPorts = found
@@ -450,35 +712,98 @@ private fun DeviceDetailsDialog(device: NetworkDevice, onDismiss: () -> Unit, on
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon(getCategoryIcon(device.category), contentDescription = null, tint = getCategoryColor(device.category)); Text(device.name, fontWeight = FontWeight.Bold) } },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("نوع الجهاز: ${device.category.label}", style = MaterialTheme.typography.bodyMedium)
-                Text("الدور: ${device.role}", style = MaterialTheme.typography.bodyMedium)
-                Text("الشركة المصنعة: ${device.vendor}", style = MaterialTheme.typography.bodyMedium)
-                Text("عنوان IP: ${device.ipAddress}", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                Text("عنوان MAC: ${device.macAddress}", fontFamily = FontFamily.Monospace)
-                Text("الموقع: ${device.location}", style = MaterialTheme.typography.bodyMedium)
-                Text("الإحداثيات: ${device.latitude}, ${device.longitude}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("فحص المنافذ النشطة (Port Scan):", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { checkCommonPorts() }, enabled = !isScanningPorts) { Text(if (isScanningPorts) "جارٍ الفحص..." else "فحص المنافذ") }
-                }
-                openPorts?.let { ports ->
-                    if (ports.isEmpty()) Text("لا توجد منافذ قياسية مفتوحة (مغلقة أو مفلترة)", style = MaterialTheme.typography.bodySmall, color = Color(0xFFDC2626))
-                    else Text("المنافذ المفتوحة: ${ports.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF059669), fontWeight = FontWeight.Bold)
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TintedIconTile(
+                    icon = getCategoryIcon(device.category),
+                    tint = getCategoryColor(device.category),
+                    size = 36.dp,
+                    iconSize = 19.dp
+                )
+                Column {
+                    Text(device.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text(device.category.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
-        confirmButton = { Button(onClick = onLocateOnMap) { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp)); Spacer(modifier = Modifier.width(4.dp)); Text("عرض على الخريطة") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إغلاق") } }
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                DetailInfoRow("الدور الوظيفي", device.role)
+                DetailInfoRow("الشركة المصنعة", device.vendor)
+                DetailInfoRow("عنوان IP", device.ipAddress, monospace = true, valueColor = MaterialTheme.colorScheme.primary)
+                DetailInfoRow("عنوان MAC", device.macAddress, monospace = true)
+                DetailInfoRow("الموقع", device.location)
+                DetailInfoRow("الإحداثيات", "${device.latitude}, ${device.longitude}", monospace = true)
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "فحص المنافذ النشطة",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    FilledTonalButton(
+                        onClick = { checkCommonPorts() },
+                        enabled = !isScanningPorts,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        if (isScanningPorts) {
+                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text(if (isScanningPorts) "جارٍ الفحص..." else "بدء الفحص", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                openPorts?.let { ports ->
+                    if (ports.isEmpty()) {
+                        FeedbackBanner(
+                            message = "لا توجد منافذ قياسية مفتوحة (مغلقة أو مفلترة)",
+                            tone = "warning"
+                        )
+                    } else {
+                        FeedbackBanner(
+                            message = "المنافذ المفتوحة: ${ports.joinToString(" ، ") { portLabel(it) }}",
+                            tone = "success"
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onLocateOnMap, shape = RoundedCornerShape(10.dp)) {
+                Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("عرض على الخريطة")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إغلاق") }
+        }
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DeviceFormDialog(title: String, initialDevice: NetworkDevice?, isAdmin: Boolean, onDismiss: () -> Unit, onSave: (NetworkDevice) -> Unit) {
+private fun DeviceFormDialog(
+    title: String,
+    initialDevice: NetworkDevice?,
+    isAdmin: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (NetworkDevice) -> Unit
+) {
     var name by remember { mutableStateOf(initialDevice?.name ?: "") }
     var role by remember { mutableStateOf(initialDevice?.role ?: "جهاز شبكة") }
     var ip by remember { mutableStateOf(initialDevice?.ipAddress ?: "192.168.1.") }
@@ -491,43 +816,137 @@ private fun DeviceFormDialog(title: String, initialDevice: NetworkDevice?, isAdm
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, fontWeight = FontWeight.Bold) },
+        title = { Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم الجهاز") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = it }) {
-                    OutlinedTextField(value = category.label, onValueChange = {}, readOnly = true, label = { Text("نوع الجهاز") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) }, modifier = Modifier.menuAnchor().fillMaxWidth())
-                    ExposedDropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
-                        DeviceCategory.entries.forEach { cat -> DropdownMenuItem(text = { Text(cat.label) }, onClick = { category = cat; categoryExpanded = false }) }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("اسم الجهاز") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ExposedDropdownMenuBox(
+                    expanded = categoryExpanded,
+                    onExpandedChange = { categoryExpanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = category.label,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("نوع الجهاز") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = categoryExpanded,
+                        onDismissRequest = { categoryExpanded = false }
+                    ) {
+                        DeviceCategory.entries.forEach { cat ->
+                            DropdownMenuItem(
+                                text = { Text(cat.label) },
+                                onClick = {
+                                    category = cat
+                                    categoryExpanded = false
+                                }
+                            )
+                        }
                     }
                 }
-                OutlinedTextField(value = role, onValueChange = { role = it }, label = { Text("الدور الوظيفي") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = ip, onValueChange = { ip = it }, label = { Text("عنوان IP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = mac, onValueChange = { mac = it }, label = { Text("عنوان MAC") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("الموقع الجغرافي / الغرفة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = latStr, onValueChange = { latStr = it }, label = { Text("خط العرض (Lat)") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = lngStr, onValueChange = { lngStr = it }, label = { Text("خط الطول (Lng)") }, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = role,
+                    onValueChange = { role = it },
+                    label = { Text("الدور الوظيفي") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = ip,
+                    onValueChange = { ip = it },
+                    label = { Text("عنوان IP") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = mac,
+                    onValueChange = { mac = it },
+                    label = { Text("عنوان MAC") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = location,
+                    onValueChange = { location = it },
+                    label = { Text("الموقع الجغرافي / الغرفة") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = latStr,
+                        onValueChange = { latStr = it },
+                        label = { Text("Lat") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = lngStr,
+                        onValueChange = { lngStr = it },
+                        label = { Text("Lng") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         },
         confirmButton = {
-            Button(onClick = {
-                if (name.isNotBlank() && ip.isNotBlank()) {
-                    val parsedLat = latStr.toDoubleOrNull() ?: 31.9539
-                    val parsedLng = lngStr.toDoubleOrNull() ?: 35.9106
-                    val newDevice = NetworkDevice(
-                        id = initialDevice?.id ?: "dev-${System.currentTimeMillis()}",
-                        name = name.trim(), role = role.trim(), ipAddress = ip.trim(), macAddress = mac.trim(),
-                        location = location.trim(), status = initialDevice?.status ?: DeviceStatus.ONLINE,
-                        latitude = parsedLat, longitude = parsedLng, category = category,
-                        vendor = LanScanner.getMacVendor(mac.trim()), bandwidthMbps = initialDevice?.bandwidthMbps ?: 10.0,
-                        interfaceName = initialDevice?.interfaceName
-                    )
-                    onSave(newDevice)
-                }
-            }, enabled = name.isNotBlank() && ip.isNotBlank()) { Text(if (isAdmin) "حفظ" else "إرسال الطلب") }
+            Button(
+                onClick = {
+                    if (name.isNotBlank() && ip.isNotBlank()) {
+                        val parsedLat = latStr.toDoubleOrNull() ?: 31.9539
+                        val parsedLng = lngStr.toDoubleOrNull() ?: 35.9106
+                        val newDevice = NetworkDevice(
+                            id = initialDevice?.id ?: "dev-${System.currentTimeMillis()}",
+                            name = name.trim(),
+                            role = role.trim(),
+                            ipAddress = ip.trim(),
+                            macAddress = mac.trim(),
+                            location = location.trim(),
+                            status = initialDevice?.status ?: DeviceStatus.ONLINE,
+                            latitude = parsedLat,
+                            longitude = parsedLng,
+                            category = category,
+                            vendor = LanScanner.getMacVendor(mac.trim()),
+                            bandwidthMbps = initialDevice?.bandwidthMbps ?: 10.0,
+                            interfaceName = initialDevice?.interfaceName
+                        )
+                        onSave(newDevice)
+                    }
+                },
+                enabled = name.isNotBlank() && ip.isNotBlank(),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(if (isAdmin) "حفظ" else "إرسال الطلب")
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
     )
-} 
+}
