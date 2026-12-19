@@ -7,9 +7,11 @@ import android.location.Location
 import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap as GmsGoogleMap
+import com.google.android.gms.maps.GoogleMapOptions
+import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
@@ -48,7 +52,6 @@ import com.lanmanager.ui.theme.BrandTheme
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-@OptIn(MapsComposeExperimentalApi::class)
 @Composable
 fun MapScreen(
     devices: List<NetworkDevice>,
@@ -62,6 +65,13 @@ fun MapScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sem = BrandTheme.colors
+    LaunchedEffect(Unit) {
+        runCatching {
+            MapsInitializer.initialize(context.applicationContext)
+        }.onFailure { e ->
+            Log.e("MapScreen", "MapsInitializer failed", e)
+        }
+    }
     var showAllDevices by remember { mutableStateOf(true) }
     var currentMapType by remember {
         val saved = LocalStorage.getMapType(context)
@@ -355,13 +365,13 @@ fun MapScreen(
             }
         }
 
-        // The Google Map Card with maximum space
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        // The Google Map container (Box without Card clipping/alpha layer so SurfaceView always renders!)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                .padding(1.dp)
         ) {
             val lockedMapProperties = remember(currentMapType, hasLocationPermission) {
                 MapProperties(
@@ -378,7 +388,7 @@ fun MapScreen(
                     myLocationButtonEnabled = hasLocationPermission
                 )
             }
-            val gmsMapType = remember(currentMapType) {
+            val initialGmsMapType = remember {
                 when (currentMapType) {
                     MapType.SATELLITE -> GmsGoogleMap.MAP_TYPE_SATELLITE
                     MapType.HYBRID -> GmsGoogleMap.MAP_TYPE_HYBRID
@@ -386,13 +396,18 @@ fun MapScreen(
                     else -> GmsGoogleMap.MAP_TYPE_NORMAL
                 }
             }
-            val latestGmsMapType by rememberUpdatedState(gmsMapType)
 
             GoogleMap(
                 modifier = Modifier.fillMaxSize(),
                 cameraPositionState = cameraPositionState,
                 properties = lockedMapProperties,
                 uiSettings = lockedMapUiSettings,
+                googleMapOptionsFactory = {
+                    GoogleMapOptions().mapType(initialGmsMapType)
+                },
+                onMapLoaded = {
+                    Log.d("MapScreen", "GoogleMap loaded successfully (mapType=$currentMapType)")
+                },
                 onMapClick = { latLng ->
                     if (focusedDevice != null) {
                         onUpdateDeviceLocation(focusedDevice.id, latLng.latitude, latLng.longitude)
@@ -403,17 +418,6 @@ fun MapScreen(
                     }
                 }
             ) {
-                MapEffect(gmsMapType) { googleMap ->
-                    if (googleMap.mapType != gmsMapType) {
-                        googleMap.mapType = gmsMapType
-                    }
-                    googleMap.setOnCameraIdleListener {
-                        if (googleMap.mapType != latestGmsMapType) {
-                            googleMap.mapType = latestGmsMapType
-                        }
-                    }
-                }
-
                 if (phoneLocation != null) {
                     Marker(
                         state = rememberMarkerState(position = phoneLocation!!),

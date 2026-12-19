@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.MetadataChanges
@@ -86,6 +87,7 @@ data class CommunityMessage(
     val channel: String = "general",
     val timestamp: String = SimpleDateFormat("HH:mm", Locale.US).format(Date()),
     val createdAt: Long = 0L,
+    val createdAtServerMs: Long = 0L,
     val isEdited: Boolean = false,
     val editedAt: Long = 0L,
     val isAlert: Boolean = false,
@@ -104,7 +106,14 @@ data class CommunityMessage(
     val hasPendingWrites: Boolean = false,
     val deliveredTo: List<String> = emptyList(),
     val readBy: List<String> = emptyList()
-)
+) {
+    /**
+     * Authoritative chronological timestamp preferring Firestore server UTC time
+     * so devices with skewed clocks always interleave messages in true send order.
+     */
+    val effectiveTimestampMs: Long
+        get() = if (createdAtServerMs > 0L) createdAtServerMs else createdAt
+}
 
 private enum class MessageDeliveryStatus {
     NOT_SENT,   // Pending server write or failed (no checkmark)
@@ -187,7 +196,8 @@ private fun saveBase64AttachmentToDownloads(
 private fun docToCommunityMessage(
     id: String,
     map: Map<String, Any>?,
-    hasPendingWrites: Boolean = false
+    hasPendingWrites: Boolean = false,
+    createdAtServerMs: Long = 0L
 ): CommunityMessage? {
     if (map == null) return null
     return runCatching {
@@ -199,6 +209,7 @@ private fun docToCommunityMessage(
             channel = (map["channel"] as? String) ?: "general",
             timestamp = (map["timestamp"] as? String).orEmpty(),
             createdAt = (map["createdAt"] as? Number)?.toLong() ?: 0L,
+            createdAtServerMs = createdAtServerMs,
             isEdited = (map["isEdited"] as? Boolean) ?: false,
             editedAt = (map["editedAt"] as? Number)?.toLong() ?: 0L,
             isAlert = (map["isAlert"] as? Boolean) ?: false,
@@ -659,13 +670,20 @@ fun ChatScreen(
                 }
                 if (snapshot != null) {
                     val parsed = snapshot.documents.mapNotNull { doc ->
+                        val serverTimestampMs = runCatching {
+                            doc.getTimestamp(
+                                "createdAtServer",
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )?.toDate()?.time
+                        }.getOrNull() ?: 0L
                         val msg = docToCommunityMessage(
                             id = doc.id,
                             map = doc.data,
-                            hasPendingWrites = doc.metadata.hasPendingWrites()
+                            hasPendingWrites = doc.metadata.hasPendingWrites(),
+                            createdAtServerMs = serverTimestampMs
                         )
                         // Clean out old legacy test messages that had no createdAt timestamp
-                        if (msg != null && msg.createdAt <= 0L) {
+                        if (msg != null && msg.effectiveTimestampMs <= 0L) {
                             // Best-effort one-time cleanup of own legacy test docs only
                             val isLegacyOwn = StableIdentity.isOwnEntity(
                                 entityAuthUid = msg.senderAuthUid,
@@ -685,7 +703,11 @@ fun ChatScreen(
                         } else {
                             msg
                         }
-                    }.sortedBy { it.createdAt }
+                    }.sortedWith(
+                        compareBy<CommunityMessage> { it.effectiveTimestampMs }
+                            .thenBy { it.createdAt }
+                            .thenBy { it.id }
+                    )
                     if (!LocalStorage.isLegacyChatCleaned(context)) {
                         LocalStorage.setLegacyChatCleaned(context, true)
                     }
@@ -721,10 +743,10 @@ fun ChatScreen(
     }
 
     // Apply local-only clear filter
-    val activeChannelMessages = messages.filter { it.createdAt > clearedAtMs }
+    val activeChannelMessages = messages.filter { it.effectiveTimestampMs > clearedAtMs }
 
-    // Safe auto-scroll to latest message when list grows (NEVER passes negative index!)
-    LaunchedEffect(activeChannelMessages.size, selectedChannel) {
+    // Safe auto-scroll to latest message on open, channel switch, or new message (NEVER passes negative index!)
+    LaunchedEffect(activeChannelMessages.size, activeChannelMessages.lastOrNull()?.id, selectedChannel, activeTab) {
         if (activeTab == 0 && activeChannelMessages.isNotEmpty()) {
             runCatching {
                 chatListState.animateScrollToItem(activeChannelMessages.lastIndex)
@@ -1141,8 +1163,8 @@ fun ChatScreen(
                             key = { idx, msg -> msg.id.ifBlank { "msg_$idx" } }
                         ) { index, msg ->
                             val prevMsg = activeChannelMessages.getOrNull(index - 1)
-                            val dayHeader = MediaUtils.formatDayHeader(msg.createdAt)
-                            val prevDayHeader = prevMsg?.let { MediaUtils.formatDayHeader(it.createdAt) }
+                            val dayHeader = MediaUtils.formatDayHeader(msg.effectiveTimestampMs)
+                            val prevDayHeader = prevMsg?.let { MediaUtils.formatDayHeader(it.effectiveTimestampMs) }
                             val showDayDivider = dayHeader.isNotBlank() && dayHeader != prevDayHeader
 
                             val isSelf = StableIdentity.isOwnEntity(
@@ -2343,7 +2365,7 @@ private fun SwipeableMessageBubbleRow(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = MediaUtils.formatMessageDateTime(msg.createdAt, msg.timestamp),
+                                text = MediaUtils.formatMessageDateTime(msg.effectiveTimestampMs, msg.timestamp),
                                 fontSize = 8.5.sp,
                                 color = if (isSelf) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
