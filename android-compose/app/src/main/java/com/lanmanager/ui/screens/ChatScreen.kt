@@ -316,9 +316,12 @@ fun ChatScreen(
     var noticeBanner by remember { mutableStateOf<String?>(null) }
     var isSending by remember { mutableStateOf(false) }
 
-    // Track local-only clear timestamp per channel
+    // Track local-only clear state per channel (server cutoff + exact cleared message IDs)
     var clearedAtMs by remember(selectedChannel) {
         mutableStateOf(LocalStorage.getChatClearedAt(context, selectedChannel))
+    }
+    var clearedMessageIds by remember(selectedChannel) {
+        mutableStateOf(LocalStorage.getChatClearedIds(context, selectedChannel))
     }
 
     // Voice recording state
@@ -742,8 +745,15 @@ fun ChatScreen(
         onDispose { reg.remove() }
     }
 
-    // Apply local-only clear filter
-    val activeChannelMessages = messages.filter { it.effectiveTimestampMs > clearedAtMs }
+    // Apply local-only clear filter (immune to phone clock skew; never hides new or pending messages)
+    val activeChannelMessages = messages.filter { msg ->
+        when {
+            msg.id in clearedMessageIds -> false
+            msg.hasPendingWrites -> true
+            clearedAtMs > 0L && msg.createdAtServerMs > 0L -> msg.createdAtServerMs > clearedAtMs
+            else -> true
+        }
+    }
 
     // Safe auto-scroll to latest message on open, channel switch, or new message (NEVER passes negative index!)
     LaunchedEffect(activeChannelMessages.size, activeChannelMessages.lastOrNull()?.id, selectedChannel, activeTab) {
@@ -2002,9 +2012,18 @@ fun ChatScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val now = System.currentTimeMillis()
-                        LocalStorage.saveChatClearedAt(context, selectedChannel, now)
-                        clearedAtMs = now
+                        val idsToClear = messages.map { it.id }.filter { it.isNotBlank() }.toSet()
+                        val mergedIds = clearedMessageIds + idsToClear
+                        val serverCutoff = maxOf(
+                            clearedAtMs,
+                            messages
+                                .filter { !it.hasPendingWrites && it.createdAtServerMs > 0L }
+                                .maxOfOrNull { it.createdAtServerMs } ?: 0L
+                        )
+                        LocalStorage.saveChatClearedIds(context, selectedChannel, mergedIds)
+                        LocalStorage.saveChatClearedAt(context, selectedChannel, serverCutoff)
+                        clearedMessageIds = mergedIds
+                        clearedAtMs = serverCutoff
                         showClearChatDialog = false
                         noticeBanner = "تم مسح الدردشة من جهازك فقط"
                     },

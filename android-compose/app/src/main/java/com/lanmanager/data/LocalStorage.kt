@@ -292,18 +292,31 @@ object LocalStorage {
     }
 
     // ==========================================
-    // مسح الدردشة محلياً فقط دون حذفها من السيرفر
+    // مسح الدردشة محلياً فقط دون حذفها من السيرفر (معتمد على وقت الخادم ومعرفات الرسائل)
     // ==========================================
     fun saveChatClearedAt(context: Context, channel: String, timeMs: Long) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putLong("chat_cleared_at_$channel", timeMs)
+            .putLong("chat_cleared_server_at_$channel", timeMs)
             .apply()
     }
 
     fun getChatClearedAt(context: Context, channel: String): Long {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getLong("chat_cleared_at_$channel", 0L)
+            .getLong("chat_cleared_server_at_$channel", 0L)
+    }
+
+    fun saveChatClearedIds(context: Context, channel: String, ids: Set<String>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet("chat_cleared_ids_$channel", HashSet(ids))
+            .apply()
+    }
+
+    fun getChatClearedIds(context: Context, channel: String): Set<String> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet("chat_cleared_ids_$channel", emptySet())
+        return raw?.toSet().orEmpty()
     }
 
     // ==========================================
