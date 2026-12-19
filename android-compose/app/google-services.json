@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "307629773241",
+    "project_id": "lanmanager-community",
+    "storage_bucket": "lanmanager-community.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:307629773241:android:d3f1eef84abb222d582668",
+        "android_client_info": {
+          "package_name": "com.lanmanager"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCz5x28KETUwtEuNBWlh0NG_XIsr4X0kuI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
