@@ -106,7 +106,7 @@ object LicenseManager {
                 functions.getHttpsCallable("checkOrInitTrial")
                     .call(payload)
                     .addOnSuccessListener { result ->
-                        val data = result.data as? Map<*, *>
+                        val data = result.getData() as? Map<*, *>
                         if (data != null) {
                             applyServerStatus(appCtx, deviceId, data)
                             onUpdated(checkLicenseStatus(appCtx))
@@ -326,7 +326,7 @@ object LicenseManager {
                     .getHttpsCallable("activateLicense")
                     .call(payload)
                     .addOnSuccessListener { result ->
-                        val data = result.data as? Map<*, *>
+                        val data = result.getData() as? Map<*, *>
                         val ok = (data?.get("success") as? Boolean) ?: false
                         if (ok) {
                             applyServerStatus(
