@@ -746,14 +746,17 @@ fun ChatScreen(
     }
 
     // Apply local-only clear filter (immune to phone clock skew; never hides new or pending messages)
-    val activeChannelMessages = messages.filter { msg ->
-        when {
-            msg.id in clearedMessageIds -> false
-            msg.hasPendingWrites -> true
-            clearedAtMs > 0L && msg.createdAtServerMs > 0L -> msg.createdAtServerMs > clearedAtMs
-            else -> true
-        }
-    }
+      val activeChannelMessages = messages.filter { msg ->
+          val nowLocal = System.currentTimeMillis()
+          val isRecentNew = msg.createdAt > 0L && (nowLocal - msg.createdAt) < 120_000L
+          when {
+              msg.hasPendingWrites -> true
+              isRecentNew -> true
+              msg.id in clearedMessageIds -> false
+              clearedAtMs > 0L && msg.createdAtServerMs > 0L -> msg.createdAtServerMs > clearedAtMs
+              else -> true
+         }
+      }
 
     // Safe auto-scroll to latest message on open, channel switch, or new message (NEVER passes negative index!)
     LaunchedEffect(activeChannelMessages.size, activeChannelMessages.lastOrNull()?.id, selectedChannel, activeTab) {
