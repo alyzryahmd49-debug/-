@@ -75,6 +75,7 @@ object LicenseManager {
     private const val KEY_HIGH_WATERMARK_MS = "license_high_watermark_ms"
     private const val KEY_LAST_VERIFIED = "license_last_verified_ms"
     private const val KEY_IS_ACTIVATED = "license_is_activated"
+    private const val KEY_TRIAL_EXPIRED = "license_trial_expired"
     private const val KEY_PHONE = "license_phone"
     private const val KEY_DEVICE_ID = "license_device_id"
     private const val KEY_SERVER_VERIFIED = "license_server_verified"
@@ -83,9 +84,10 @@ object LicenseManager {
     private const val KEY_FALLBACK_DEVICE_UUID = "license_fallback_uuid"
     private const val COLLECTION_TRIALS = "device_trials"
     private const val FUNCTIONS_REGION = "us-central1"
-    private const val CLOCK_ROLLBACK_TOLERANCE_MS = 60_000L
+    private const val CLOCK_ROLLBACK_TOLERANCE_MS = 120_000L
     private const val CALLABLE_TIMEOUT_SECONDS = 20L
     private const val SYNC_GUARD_TIMEOUT_MS = 28_000L
+    private const val BACKGROUND_RETRY_DELAY_MS = 8_000L
 
     // 3 Days Trial Period in Milliseconds (3 * 24 * 60 * 60 * 1000)
     const val TRIAL_DURATION_MS: Long = 3L * 24L * 60L * 60L * 1000L
@@ -251,40 +253,47 @@ object LicenseManager {
     }
 
     /**
-     * Resolves trusted time for trial evaluation with monotonic uptime & reboot rollback defense.
-     *
-     * Note: `KEY_HIGH_WATERMARK_MS` is updated strictly from server time or monotonic
-     * `lastServerNow + (elapsedRealtime - lastElapsed)` — never from raw user-editable clock —
-     * so moving the clock forward/backward cannot poison or reset the trial window.
+     * Evaluates phone local time against saved `firstRunMs`, `highWatermark`, and same-boot monotonic uptime.
+     * Uses phone date/time for the 3-day trial as requested, while catching backwards clock changes.
      */
-    private fun resolveTrustedNowForTrial(
+    private fun resolvePhoneTimeForTrial(
         prefs: SharedPreferences,
-        anchorServerNowMs: Long
+        firstRunMs: Long,
+        fallbackAnchorMs: Long
     ): TrustedTimeResult {
-        val lastServerNow = maxOf(prefs.getLong(KEY_LAST_SERVER_NOW, 0L), anchorServerNowMs)
-        val highWatermark = maxOf(prefs.getLong(KEY_HIGH_WATERMARK_MS, 0L), lastServerNow)
-        val lastElapsed = prefs.getLong(KEY_LAST_ELAPSED_RT, 0L)
+        val phoneNow = System.currentTimeMillis()
         val currentElapsed = SystemClock.elapsedRealtime()
-        val systemNow = System.currentTimeMillis()
+        val lastElapsed = prefs.getLong(KEY_LAST_ELAPSED_RT, 0L)
+        val storedHighWatermark = maxOf(prefs.getLong(KEY_HIGH_WATERMARK_MS, 0L), firstRunMs, fallbackAnchorMs)
 
-        // Same boot session: immune to phone clock changes while offline
-        if (lastServerNow > 0L && lastElapsed > 0L && currentElapsed >= lastElapsed) {
-            val monotonicEstimate = lastServerNow + (currentElapsed - lastElapsed)
-            val trustedNow = maxOf(monotonicEstimate, highWatermark)
-            if (trustedNow > prefs.getLong(KEY_HIGH_WATERMARK_MS, 0L)) {
-                prefs.edit().putLong(KEY_HIGH_WATERMARK_MS, trustedNow).apply()
-            }
-            return TrustedTimeResult.Valid(trustedNow)
-        }
-
-        // Device rebooted since last server contact: reject significant backwards clock jumps
-        if (highWatermark > 0L && systemNow < highWatermark - CLOCK_ROLLBACK_TOLERANCE_MS) {
+        // Reject rolling the phone date/time significantly backwards before trial start or highest seen time
+        if (firstRunMs > 0L && phoneNow < firstRunMs - CLOCK_ROLLBACK_TOLERANCE_MS) {
             return TrustedTimeResult.Tampered(
-                "تم رصد تعديل في ساعة الجهاز، يرجى الاتصال بالإنترنت للتحقق من الفترة التجريبية"
+                "تم رصد تغيير في تاريخ أو وقت الهاتف. يرجى ضبط الوقت الصحيح أو إدخال كود التنشيط."
+            )
+        }
+        if (storedHighWatermark > 0L && phoneNow < storedHighWatermark - CLOCK_ROLLBACK_TOLERANCE_MS) {
+            return TrustedTimeResult.Tampered(
+                "تم رصد تغيير في تاريخ أو وقت الهاتف. يرجى ضبط الوقت الصحيح أو إدخال كود التنشيط."
             )
         }
 
-        return TrustedTimeResult.Valid(maxOf(systemNow, highWatermark))
+        // Same boot session: prevent minor rollback from increasing remaining time
+        var effectiveNow = maxOf(phoneNow, storedHighWatermark)
+        if (storedHighWatermark > 0L && lastElapsed > 0L && currentElapsed >= lastElapsed) {
+            val monotonicEstimate = storedHighWatermark + (currentElapsed - lastElapsed)
+            effectiveNow = maxOf(effectiveNow, monotonicEstimate)
+        }
+
+        // Persist forward watermark and monotonic anchor (never moves backwards)
+        if (effectiveNow > prefs.getLong(KEY_HIGH_WATERMARK_MS, 0L) || lastElapsed == 0L || currentElapsed < lastElapsed) {
+            prefs.edit()
+                .putLong(KEY_HIGH_WATERMARK_MS, maxOf(effectiveNow, prefs.getLong(KEY_HIGH_WATERMARK_MS, 0L)))
+                .putLong(KEY_LAST_ELAPSED_RT, currentElapsed)
+                .apply()
+        }
+
+        return TrustedTimeResult.Valid(effectiveNow)
     }
 
     private fun buildTrialStatus(
@@ -346,25 +355,19 @@ object LicenseManager {
             code.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
                 code.contains("ADMIN_RESTRICTED_OPERATION", ignoreCase = true) ->
                 LicenseErrorType.AUTH_ERROR to
-                    "تعذر التحقق: تسجيل الدخول المجهول (Anonymous Auth) غير مفعّل في إعدادات Firebase Authentication. يرجى تفعيله من Firebase Console ثم إعادة المحاولة."
+                    "تعذر إتمام التفعيل مؤقتاً. يرجى المحاولة لاحقاً أو التواصل مع الدعم."
 
             code == "AUTH_TIMEOUT" ->
                 LicenseErrorType.TIMEOUT to
-                    "انتهت مهلة الاتصال بخدمة المصادقة في Firebase رغم توفر الشبكة. تحقق من سرعة الاتصال أو VPN ثم أعد المحاولة."
+                    "استغرق التحقق وقتاً أطول من المعتاد. يرجى المحاولة مرة أخرى."
 
             code.contains("NETWORK", ignoreCase = true) || authResult.exception is FirebaseNetworkException ->
                 LicenseErrorType.SERVER_UNAVAILABLE to
-                    "تعذر الوصول إلى خدمة المصادقة في Firebase رغم اتصال الهاتف بالشبكة. تحقق من عدم حجب خدمات Google أو جرّب إيقاف VPN مؤقتاً."
-
-            code.contains("API_KEY", ignoreCase = true) ||
-                code.contains("INVALID_API_KEY", ignoreCase = true) ||
-                code.contains("APP_NOT_AUTHORIZED", ignoreCase = true) ->
-                LicenseErrorType.AUTH_ERROR to
-                    "تعذر التحقق من إعدادات مشروع Firebase (${code}). راجع ملف google-services.json في المشروع."
+                    "تعذر الاتصال بخدمة التفعيل حالياً. تأكد من جودة الإنترنت وحاول مرة أخرى."
 
             else ->
                 LicenseErrorType.AUTH_ERROR to
-                    "فشل التحقق من جلسة المصادقة في Firebase Auth (${code.ifBlank { "UNKNOWN" }}). تأكد من إعدادات Firebase ثم أعد المحاولة."
+                    "تعذر التحقق من الترخيص حالياً. يرجى المحاولة مرة أخرى."
         }
     }
 
@@ -376,67 +379,54 @@ object LicenseManager {
 
         if (!isNetworkUp) {
             return LicenseErrorType.OFFLINE to
-                "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال بالشبكة ثم الضغط على إعادة التحقق."
+                "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال بالشبكة لتفعيل الترخيص."
         }
 
         if (error is FirebaseFunctionsException) {
-            val code = error.code
-            val detail = error.message?.takeIf { it.isNotBlank() && it.length <= 120 }
-            val detailSuffix = if (detail != null) " — $detail" else ""
-
-            return when (code) {
+            return when (error.code) {
                 FirebaseFunctionsException.Code.NOT_FOUND ->
                     LicenseErrorType.FUNCTION_NOT_FOUND to
-                        "خدمة التحقق من الترخيص (checkOrInitTrial) غير منشورة أو غير متاحة في المنطقة $FUNCTIONS_REGION. يرجى نشر دوال Firebase."
+                        "خدمة التفعيل غير متاحة حالياً. يرجى المحاولة لاحقاً أو التواصل مع الدعم."
 
                 FirebaseFunctionsException.Code.UNAUTHENTICATED ->
                     LicenseErrorType.AUTH_ERROR to
-                        "رفض خادم Firebase طلب التحقق لعدم اكتمال المصادقة (UNAUTHENTICATED)$detailSuffix."
-
-                FirebaseFunctionsException.Code.PERMISSION_DENIED ->
-                    LicenseErrorType.SERVER_ERROR to
-                        "تم رفض الصلاحية أثناء التحقق عبر الخادم (PERMISSION_DENIED)$detailSuffix."
+                        "تعذر إتمام التحقق حالياً. يرجى المحاولة مرة أخرى."
 
                 FirebaseFunctionsException.Code.DEADLINE_EXCEEDED ->
                     LicenseErrorType.TIMEOUT to
-                        "انتهت مهلة الاستجابة من دالة التحقق في Firebase. تحقق من جودة الشبكة ثم أعد المحاولة."
+                        "استغرق الاتصال بخادم التفعيل وقتاً أطول من المعتاد. يرجى إعادة المحاولة."
 
                 FirebaseFunctionsException.Code.UNAVAILABLE ->
                     LicenseErrorType.SERVER_UNAVAILABLE to
-                        "تعذر الوصول إلى خادم التحقق في Firebase (UNAVAILABLE) رغم اتصال الهاتف بالشبكة. قد يكون هناك حجب/VPN أو توقف مؤقت في الخدمة."
-
-                FirebaseFunctionsException.Code.FAILED_PRECONDITION ->
-                    LicenseErrorType.SERVER_ERROR to
-                        "تعذر تشغيل دالة التحقق بسبب إعدادات الخادم (FAILED_PRECONDITION)$detailSuffix."
-
-                FirebaseFunctionsException.Code.INVALID_ARGUMENT ->
-                    LicenseErrorType.DEVICE_ID_ERROR to
-                        "معرّف الجهاز المرسل للتحقق غير صالح (INVALID_ARGUMENT)$detailSuffix."
+                        "تعذر الوصول إلى خادم التفعيل حالياً. تأكد من جودة الإنترنت وحاول مرة أخرى."
 
                 else ->
                     LicenseErrorType.SERVER_ERROR to
-                        "حدث خطأ في خادم التحقق في Firebase (${code.name})$detailSuffix."
+                        "تعذر إكمال عملية التفعيل حالياً. يرجى المحاولة مرة أخرى."
             }
         }
 
         if (error is FirebaseNetworkException) {
             return LicenseErrorType.SERVER_UNAVAILABLE to
-                "تعذر الاتصال بخوادم Firebase رغم اتصال الهاتف بالشبكة. تحقق من الشبكة أو VPN ثم أعد المحاولة."
+                "تعذر الاتصال بخادم التفعيل حالياً. تأكد من جودة الإنترنت وحاول مرة أخرى."
         }
 
-        val errName = error?.javaClass?.simpleName ?: "UNKNOWN"
-        val errMsg = error?.localizedMessage?.takeIf { it.isNotBlank() && it.length <= 120 }
-        val suffix = if (errMsg != null) " — $errMsg" else ""
         return LicenseErrorType.SERVER_ERROR to
-            "تعذر إكمال التحقق من الترخيص عبر Firebase ($errName)$suffix."
+            "تعذر إكمال عملية التفعيل حالياً. يرجى المحاولة مرة أخرى."
     }
 
     /**
-     * Checks trial and license status directly from the trusted server (Cloud Function `checkOrInitTrial`).
-     * Preserves any existing `device_trials/{deviceId}` documents already in Firestore.
-     * Distinguishes offline state from Firebase Auth, missing Cloud Functions, timeouts, and server errors.
+     * Silently syncs the device trial/license record with Firebase in the background.
+     * - Never blocks first launch or displays technical Firebase errors to new users.
+     * - Restores previous `firstRunMs` / license status after reinstall so expired trials stay expired
+     *   and active trials continue only their remaining duration.
+     * - Automatically schedules one silent background retry on transient failure while online.
      */
-    fun syncWithServer(context: Context, onUpdated: (LicenseStatus) -> Unit = {}) {
+    fun syncWithServer(
+        context: Context,
+        allowBackgroundRetry: Boolean = true,
+        onUpdated: (LicenseStatus) -> Unit = {}
+    ) {
         val appCtx = context.applicationContext
         val delivered = AtomicBoolean(false)
 
@@ -450,46 +440,35 @@ object LicenseManager {
 
         val guardTimeout = Runnable {
             if (!delivered.get()) {
-                Log.e(TAG, "syncWithServer timed out after ${SYNC_GUARD_TIMEOUT_MS}ms")
-                if (!hasInternetConnection(appCtx)) {
-                    setSyncError(
-                        LicenseErrorType.OFFLINE,
-                        "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال بالشبكة ثم الضغط على إعادة التحقق."
-                    )
-                } else {
-                    setSyncError(
-                        LicenseErrorType.TIMEOUT,
-                        "انتهت مهلة التحقق من خادم Firebase. تحقق من جودة الشبكة أو حالة دوال الخادم ثم أعد المحاولة."
-                    )
-                }
+                Log.w(TAG, "Background license sync timed out after ${SYNC_GUARD_TIMEOUT_MS}ms")
                 finish()
             }
         }
         mainHandler.postDelayed(guardTimeout, SYNC_GUARD_TIMEOUT_MS)
 
-        val finishClean: () -> Unit = {
+        val finishClean: (Boolean) -> Unit = { shouldRetry ->
             mainHandler.removeCallbacks(guardTimeout)
             finish()
+            if (shouldRetry && allowBackgroundRetry && hasInternetConnection(appCtx)) {
+                mainHandler.postDelayed({
+                    if (hasInternetConnection(appCtx)) {
+                        Log.i(TAG, "Running silent background retry for license sync")
+                        syncWithServer(appCtx, allowBackgroundRetry = false, onUpdated = onUpdated)
+                    }
+                }, BACKGROUND_RETRY_DELAY_MS)
+            }
         }
 
         val deviceId = getDeviceId(appCtx)
         if (deviceId == "DEVICE_LAN_DEFAULT") {
-            Log.e(TAG, "Unable to derive a stable deviceId")
-            setSyncError(
-                LicenseErrorType.DEVICE_ID_ERROR,
-                "تعذر قراءة معرّف الجهاز للتحقق من الترخيص. أعد تشغيل التطبيق أو امنحه صلاحيات التخزين اللازمة."
-            )
-            finishClean()
+            Log.w(TAG, "Skipping background sync: unable to derive stable deviceId")
+            finishClean(false)
             return
         }
 
         if (!hasInternetConnection(appCtx)) {
-            Log.i(TAG, "Device has no active internet capability during license sync")
-            setSyncError(
-                LicenseErrorType.OFFLINE,
-                "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال بالشبكة ثم الضغط على إعادة التحقق."
-            )
-            finishClean()
+            Log.i(TAG, "Offline during background license sync; keeping local trial/license state")
+            finishClean(false)
             return
         }
 
@@ -507,21 +486,22 @@ object LicenseManager {
         deviceId: String,
         forceAuthRefresh: Boolean,
         hasRetriedAuth: Boolean,
-        onDone: () -> Unit
+        onDone: (Boolean) -> Unit
     ) {
         StableIdentity.ensureFirebaseAuthDetailed(forceRefresh = forceAuthRefresh) { authResult ->
             if (!authResult.isSuccess) {
                 val (errType, errMsg) = classifyAuthFailure(appCtx, authResult)
-                Log.e(TAG, "License sync stopped at auth step [$errType]: ${authResult.errorCode} / ${authResult.errorMessage}")
+                Log.w(TAG, "Background auth step failed [$errType]: ${authResult.errorCode} / ${authResult.errorMessage}")
                 setSyncError(errType, errMsg)
-                onDone()
+                val transient = errType == LicenseErrorType.TIMEOUT || errType == LicenseErrorType.SERVER_UNAVAILABLE
+                onDone(transient)
                 return@ensureFirebaseAuthDetailed
             }
 
             val uid = authResult.uid.orEmpty()
             Log.i(
                 TAG,
-                "Calling checkOrInitTrial [region=$FUNCTIONS_REGION, device=${deviceId.take(6)}..., uid=${uid.take(6)}..., retry=$hasRetriedAuth]"
+                "Background checkOrInitTrial [region=$FUNCTIONS_REGION, device=${deviceId.take(6)}..., uid=${uid.take(6)}..., retry=$hasRetriedAuth]"
             )
 
             runCatching {
@@ -535,23 +515,21 @@ object LicenseManager {
                         if (data != null) {
                             Log.i(TAG, "checkOrInitTrial succeeded (isLicensed=${data["isLicensed"]}, isTrialActive=${data["isTrialActive"]})")
                             applyServerStatus(appCtx, deviceId, data)
-                            onDone()
+                            onDone(false)
                         } else {
-                            Log.e(TAG, "checkOrInitTrial returned non-map payload")
-                            setSyncError(
-                                LicenseErrorType.SERVER_ERROR,
-                                "أعاد خادم التحقق استجابة غير متوقعة. يرجى إعادة المحاولة."
-                            )
-                            readTrialReadOnlyFallback(appCtx, deviceId, preserveExistingError = true, onDone = onDone)
+                            Log.w(TAG, "checkOrInitTrial returned non-map payload")
+                            readTrialReadOnlyFallback(appCtx, deviceId) { recovered ->
+                                onDone(!recovered)
+                            }
                         }
                     }
                     .addOnFailureListener { e ->
-                        Log.e(TAG, "checkOrInitTrial failed: ${e::class.java.simpleName} - ${e.message}", e)
+                        Log.w(TAG, "Background checkOrInitTrial failed: ${e::class.java.simpleName} - ${e.message}")
                         if (e is FirebaseFunctionsException &&
                             e.code == FirebaseFunctionsException.Code.UNAUTHENTICATED &&
                             !hasRetriedAuth
                         ) {
-                            Log.w(TAG, "Retrying checkOrInitTrial once after refreshing anonymous Firebase token")
+                            Log.i(TAG, "Retrying checkOrInitTrial once after refreshing anonymous Firebase token")
                             attemptServerSync(
                                 appCtx = appCtx,
                                 deviceId = deviceId,
@@ -564,33 +542,31 @@ object LicenseManager {
 
                         val (errType, errMsg) = classifyFunctionsFailure(appCtx, e)
                         setSyncError(errType, errMsg)
-                        // Read-only fallback may restore an existing server record if allowed,
-                        // but MUST NEVER overwrite the real checkOrInitTrial error message if it fails.
-                        readTrialReadOnlyFallback(appCtx, deviceId, preserveExistingError = true, onDone = onDone)
+                        val transient = errType == LicenseErrorType.TIMEOUT || errType == LicenseErrorType.SERVER_UNAVAILABLE
+                        readTrialReadOnlyFallback(appCtx, deviceId) { recovered ->
+                            onDone(transient && !recovered)
+                        }
                     }
             }.onFailure { e ->
-                Log.e(TAG, "checkOrInitTrial invocation threw synchronously", e)
-                val (errType, errMsg) = classifyFunctionsFailure(appCtx, e)
-                setSyncError(errType, errMsg)
-                readTrialReadOnlyFallback(appCtx, deviceId, preserveExistingError = true, onDone = onDone)
+                Log.w(TAG, "checkOrInitTrial invocation threw synchronously: ${e.message}")
+                readTrialReadOnlyFallback(appCtx, deviceId) { recovered ->
+                    onDone(!recovered)
+                }
             }
         }
     }
 
     /**
      * Read-only compatibility fallback when Cloud Functions are temporarily unreachable.
-     * Never writes to `device_trials`, never grants a new trial when no server record exists,
-     * and preserves the primary Cloud Function diagnostic error if the fallback cannot read a doc.
+     * Never writes to `device_trials` and never extends a previously started trial.
      */
     private fun readTrialReadOnlyFallback(
         appCtx: Context,
         deviceId: String,
-        preserveExistingError: Boolean,
-        onDone: () -> Unit
+        onDone: (Boolean) -> Unit
     ) {
         if (isPublicKeyConfigured()) {
-            // Strict cryptographic mode: unsigned Firestore reads cannot replace a signed permit.
-            onDone()
+            onDone(false)
             return
         }
 
@@ -600,13 +576,12 @@ object LicenseManager {
                 .document(deviceId)
                 .get()
                 .addOnSuccessListener { doc ->
+                    var recovered = false
                     if (doc != null && doc.exists()) {
                         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         val serverFirstRun = doc.getLong("firstRunMs")
                             ?: doc.getTimestamp("firstRunAt")?.toDate()?.time
                             ?: 0L
-                        val serverTrialEnds = doc.getLong("trialEndsMs")
-                            ?: if (serverFirstRun > 0L) serverFirstRun + TRIAL_DURATION_MS else 0L
                         val serverActivated = doc.getBoolean("isActivated") ?: false
                         val serverPhone = doc.getString("licensedPhone")
                         val serverDeviceId = doc.getString("deviceId") ?: deviceId
@@ -617,50 +592,44 @@ object LicenseManager {
                         if (serverDeviceId == deviceId && serverFirstRun > 0L) {
                             val localFirst = prefs.getLong(KEY_FIRST_RUN, 0L)
                             val effectiveFirst = if (localFirst > 0L) minOf(localFirst, serverFirstRun) else serverFirstRun
-                            val effectiveTrialEnds = if (serverTrialEnds > 0L) {
-                                minOf(serverTrialEnds, effectiveFirst + TRIAL_DURATION_MS)
-                            } else {
-                                effectiveFirst + TRIAL_DURATION_MS
-                            }
-                            val anchorNow = maxOf(serverLastSeen, effectiveFirst)
+                            val effectiveTrialEnds = effectiveFirst + TRIAL_DURATION_MS
+                            val phoneNow = System.currentTimeMillis()
+                            val isExpired = !serverActivated && (phoneNow >= effectiveTrialEnds || serverLastSeen >= effectiveTrialEnds)
 
                             val editor = prefs.edit()
                                 .putBoolean(KEY_SERVER_VERIFIED, true)
                                 .putString(KEY_DEVICE_ID, deviceId)
                                 .putLong(KEY_FIRST_RUN, effectiveFirst)
                                 .putLong(KEY_TRIAL_ENDS_MS, effectiveTrialEnds)
-                                .putLong(KEY_LAST_SERVER_NOW, anchorNow)
-                                .putLong(KEY_HIGH_WATERMARK_MS, maxOf(prefs.getLong(KEY_HIGH_WATERMARK_MS, 0L), anchorNow))
+                                .putLong(KEY_HIGH_WATERMARK_MS, maxOf(prefs.getLong(KEY_HIGH_WATERMARK_MS, 0L), serverLastSeen, effectiveFirst))
                                 .putLong(KEY_LAST_ELAPSED_RT, SystemClock.elapsedRealtime())
-                                .putLong(KEY_LAST_VERIFIED, anchorNow)
+                                .putLong(KEY_LAST_VERIFIED, maxOf(serverLastSeen, effectiveFirst))
 
                             if (serverActivated && !serverPhone.isNullOrBlank()) {
                                 editor.putBoolean(KEY_IS_ACTIVATED, true)
+                                    .putBoolean(KEY_TRIAL_EXPIRED, false)
                                     .putString(KEY_PHONE, serverPhone)
+                            } else if (isExpired) {
+                                editor.putBoolean(KEY_TRIAL_EXPIRED, true)
                             }
                             editor.apply()
-                            Log.i(TAG, "Recovered existing device_trials record via read-only Firestore fallback")
+                            Log.i(TAG, "Recovered existing device_trials record via read-only Firestore fallback (expired=$isExpired)")
                             clearSyncError()
+                            recovered = true
                         }
                     } else {
-                        Log.w(TAG, "Read-only fallback found no existing device_trials record for device")
+                        Log.i(TAG, "Read-only fallback found no existing device_trials record")
                     }
-                    onDone()
+                    onDone(recovered)
                 }
                 .addOnFailureListener { fsErr ->
                     val code = (fsErr as? FirebaseFirestoreException)?.code?.name ?: fsErr::class.java.simpleName
                     Log.w(TAG, "Read-only Firestore fallback failed [code=$code]: ${fsErr.message}")
-                    if (!preserveExistingError && lastSyncNotice == null) {
-                        setSyncError(
-                            LicenseErrorType.SERVER_ERROR,
-                            "تعذر قراءة سجل الترخيص من Firestore ($code)."
-                        )
-                    }
-                    onDone()
+                    onDone(false)
                 }
         }.onFailure { err ->
-            Log.w(TAG, "Read-only Firestore fallback threw synchronously", err)
-            onDone()
+            Log.w(TAG, "Read-only Firestore fallback threw synchronously: ${err.message}")
+            onDone(false)
         }
     }
 
@@ -672,27 +641,25 @@ object LicenseManager {
     private fun applyServerStatus(appCtx: Context, deviceId: String, data: Map<*, *>): Boolean {
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val isActivated = (data["isLicensed"] as? Boolean) ?: false
-        val firstRunMs = (data["firstRunMs"] as? Number)?.toLong() ?: 0L
+        val serverFirstRunMs = (data["firstRunMs"] as? Number)?.toLong() ?: 0L
         val serverNowMs = (data["serverNowMs"] as? Number)?.toLong() ?: 0L
-        val trialEndsMs = (data["trialEndsMs"] as? Number)?.toLong()
-            ?: if (firstRunMs > 0L) firstRunMs + TRIAL_DURATION_MS else 0L
+        val serverTrialEndsMs = (data["trialEndsMs"] as? Number)?.toLong()
+            ?: if (serverFirstRunMs > 0L) serverFirstRunMs + TRIAL_DURATION_MS else 0L
         val licensedPhone = (data["licensedPhone"] as? String)?.takeIf { it.isNotBlank() }
         val permitPayload = (data["permitPayload"] as? String)?.takeIf { it.isNotBlank() }
         val permitSignature = (data["permitSignature"] as? String)?.takeIf { it.isNotBlank() }
 
-        if (serverNowMs <= 0L || firstRunMs <= 0L || trialEndsMs <= 0L) {
-            setSyncError(
-                LicenseErrorType.SERVER_ERROR,
-                "استجابة غير مكتملة من خادم الترخيص، يرجى إعادة المحاولة."
-            )
+        if (serverNowMs <= 0L || serverFirstRunMs <= 0L || serverTrialEndsMs <= 0L) {
+            Log.w(TAG, "Incomplete server status response")
             return false
         }
 
         if (isPublicKeyConfigured()) {
             if (permitPayload == null || permitSignature == null) {
+                Log.w(TAG, "Missing permit signature while PUBLIC_KEY_B64 is configured")
                 setSyncError(
                     LicenseErrorType.SIGNATURE_ERROR,
-                    "الخادم لم يُرجع تصريحاً موقعاً، تأكد من ضبط LICENSE_SIGNING_PRIVATE_KEY على دوال Firebase."
+                    "تعذر التحقق من توقيع الترخيص حالياً. يرجى المحاولة لاحقاً."
                 )
                 return false
             }
@@ -700,29 +667,38 @@ object LicenseManager {
             val matchesResponse = parsed != null &&
                 parsed.deviceId == deviceId &&
                 parsed.isLicensed == isActivated &&
-                parsed.firstRunMs == firstRunMs &&
-                parsed.trialEndsMs == trialEndsMs &&
+                parsed.firstRunMs == serverFirstRunMs &&
+                parsed.trialEndsMs == serverTrialEndsMs &&
                 parsed.serverNowMs == serverNowMs &&
                 parsed.licensedPhone == licensedPhone
 
             if (!matchesResponse || !verifySignature(permitPayload, permitSignature)) {
+                Log.w(TAG, "Digital signature verification failed for server permit")
                 setSyncError(
                     LicenseErrorType.SIGNATURE_ERROR,
-                    "فشل التحقق من التوقيع الرقمي لتصريح الترخيص. تأكد من تطابق المفتاح العام والخاص."
+                    "تعذر التحقق من توقيع الترخيص حالياً. يرجى المحاولة لاحقاً."
                 )
                 return false
             }
         }
 
+        // Always keep the earliest recorded trial start time so reinstalling NEVER resets a trial!
+        val localFirstRunMs = prefs.getLong(KEY_FIRST_RUN, 0L)
+        val effectiveFirstRunMs = if (localFirstRunMs > 0L) minOf(localFirstRunMs, serverFirstRunMs) else serverFirstRunMs
+        val effectiveTrialEndsMs = minOf(serverTrialEndsMs, effectiveFirstRunMs + TRIAL_DURATION_MS)
+        val phoneNow = System.currentTimeMillis()
+        val isExpiredOnServer = !isActivated && (serverNowMs >= effectiveTrialEndsMs || phoneNow >= effectiveTrialEndsMs)
+
         val editor = prefs.edit()
             .putBoolean(KEY_SERVER_VERIFIED, true)
             .putLong(KEY_LAST_SERVER_NOW, serverNowMs)
-            .putLong(KEY_HIGH_WATERMARK_MS, serverNowMs)
+            .putLong(KEY_HIGH_WATERMARK_MS, maxOf(prefs.getLong(KEY_HIGH_WATERMARK_MS, 0L), effectiveFirstRunMs, serverNowMs))
             .putLong(KEY_LAST_ELAPSED_RT, SystemClock.elapsedRealtime())
             .putLong(KEY_LAST_VERIFIED, serverNowMs)
-            .putLong(KEY_FIRST_RUN, firstRunMs)
-            .putLong(KEY_TRIAL_ENDS_MS, trialEndsMs)
+            .putLong(KEY_FIRST_RUN, effectiveFirstRunMs)
+            .putLong(KEY_TRIAL_ENDS_MS, effectiveTrialEndsMs)
             .putBoolean(KEY_IS_ACTIVATED, isActivated)
+            .putBoolean(KEY_TRIAL_EXPIRED, isExpiredOnServer)
             .putString(KEY_DEVICE_ID, deviceId)
 
         if (licensedPhone != null) {
@@ -745,48 +721,21 @@ object LicenseManager {
     }
 
     /**
-     * Checks licensing/trial state locally using fail-closed rules:
-     * - Never grants a new 3-day trial without prior server verification.
-     * - When `PUBLIC_KEY_B64` is configured, verifies the signed offline permit using ECDSA P-256.
-     * - Detects device clock rollbacks across reboots during trial periods.
+     * Checks licensing/trial state using the phone's local date & time:
+     * - First install starts a 3-day trial immediately (never shows activation screen or Firebase errors).
+     * - Background `syncWithServer` restores any previous record from Firebase on reinstall:
+     *   expired trials lock immediately, active trials continue only their remaining time.
+     * - Detects backwards clock tampering via saved `firstRunMs`, `highWatermark`, and `KEY_TRIAL_EXPIRED`.
      */
     fun checkLicenseStatus(context: Context): LicenseStatus {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val currentDeviceId = getDeviceId(context)
-        val networkUp = hasInternetConnection(context)
+        val isServerVerified = prefs.getBoolean(KEY_SERVER_VERIFIED, false)
 
-        // Strict cryptographic offline permit mode
+        // 1) Check verified signed permit if public key is configured and permit exists
         if (isPublicKeyConfigured()) {
             val permit = parseAndVerifyLocalPermit(prefs, currentDeviceId)
-            if (permit == null) {
-                val hasStoredPermit = !prefs.getString(KEY_PERMIT_PAYLOAD, null).isNullOrBlank() ||
-                    !prefs.getString(KEY_PERMIT_SIGNATURE, null).isNullOrBlank()
-                val errType = when {
-                    lastSyncErrorType != LicenseErrorType.NONE -> lastSyncErrorType
-                    hasStoredPermit -> LicenseErrorType.SIGNATURE_ERROR
-                    !networkUp -> LicenseErrorType.OFFLINE
-                    else -> LicenseErrorType.NEEDS_FIRST_SYNC
-                }
-                return LicenseStatus(
-                    isLicensed = false,
-                    isTrialActive = false,
-                    isTampered = hasStoredPermit,
-                    deviceId = currentDeviceId,
-                    isServerVerified = false,
-                    statusMessage = lastSyncNotice ?: when {
-                        hasStoredPermit ->
-                            "فشل التحقق من توقيع التصريح المحلي، يرجى إعادة التحقق من الخادم."
-                        !networkUp ->
-                            "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال بالشبكة للتحقق من سجل الجهاز."
-                        else ->
-                            "بانتظار التحقق من خادم الترخيص في Firebase لهذا الجهاز."
-                    },
-                    needsOnlineVerification = true,
-                    errorType = errType
-                )
-            }
-
-            if (permit.isLicensed) {
+            if (permit != null && permit.isLicensed) {
                 return LicenseStatus(
                     isLicensed = true,
                     isTrialActive = false,
@@ -797,113 +746,108 @@ object LicenseManager {
                     errorType = LicenseErrorType.NONE
                 )
             }
-
-            return when (val timeCheck = resolveTrustedNowForTrial(prefs, permit.serverNowMs)) {
-                is TrustedTimeResult.Tampered -> LicenseStatus(
+            val hasStoredPermit = !prefs.getString(KEY_PERMIT_PAYLOAD, null).isNullOrBlank() ||
+                !prefs.getString(KEY_PERMIT_SIGNATURE, null).isNullOrBlank()
+            if (hasStoredPermit && permit == null) {
+                return LicenseStatus(
                     isLicensed = false,
                     isTrialActive = false,
                     isTampered = true,
                     deviceId = currentDeviceId,
-                    isServerVerified = true,
-                    statusMessage = timeCheck.message,
-                    needsOnlineVerification = true,
-                    errorType = LicenseErrorType.CLOCK_TAMPERED
-                )
-                is TrustedTimeResult.Valid -> buildTrialStatus(
-                    trustedNow = timeCheck.nowMs,
-                    trialEndsMs = permit.trialEndsMs,
-                    currentDeviceId = currentDeviceId,
-                    isServerVerified = true
+                    isServerVerified = false,
+                    statusMessage = "انتهت صلاحية بيانات الترخيص المحلية. يرجى إدخال كود التنشيط أو المحاولة لاحقاً.",
+                    needsOnlineVerification = false,
+                    errorType = LicenseErrorType.SIGNATURE_ERROR
                 )
             }
         }
 
-        // Transition mode before PUBLIC_KEY_B64 is pasted: still strictly fail-closed on fresh install/reinstall!
-        val isServerVerified = prefs.getBoolean(KEY_SERVER_VERIFIED, false)
-        val storedDeviceId = prefs.getString(KEY_DEVICE_ID, null)
+        // 2) Permanently licensed device check
         val isActivated = prefs.getBoolean(KEY_IS_ACTIVATED, false)
         val storedPhone = prefs.getString(KEY_PHONE, null)
-        val firstRunTime = prefs.getLong(KEY_FIRST_RUN, 0L)
-        val storedTrialEnds = prefs.getLong(KEY_TRIAL_ENDS_MS, 0L)
-
-        if (!isServerVerified || storedDeviceId != currentDeviceId) {
-            val deviceMismatch = !storedDeviceId.isNullOrBlank() && storedDeviceId != currentDeviceId
-            val errType = when {
-                lastSyncErrorType != LicenseErrorType.NONE -> lastSyncErrorType
-                deviceMismatch -> LicenseErrorType.DEVICE_ID_ERROR
-                !networkUp -> LicenseErrorType.OFFLINE
-                else -> LicenseErrorType.NEEDS_FIRST_SYNC
-            }
-            return LicenseStatus(
-                isLicensed = false,
-                isTrialActive = false,
-                isTampered = deviceMismatch,
-                deviceId = currentDeviceId,
-                isServerVerified = false,
-                statusMessage = lastSyncNotice ?: when {
-                    deviceMismatch ->
-                        "تم رصد عدم تطابق معرّف الجهاز، يرجى إعادة التحقق من الخادم."
-                    !networkUp ->
-                        "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال بالشبكة للتحقق من سجل الجهاز."
-                    else ->
-                        "بانتظار التحقق من خادم الترخيص في Firebase لهذا الجهاز."
-                },
-                needsOnlineVerification = true,
-                errorType = errType
-            )
-        }
-
-        if (isActivated) {
+        val storedDeviceId = prefs.getString(KEY_DEVICE_ID, null)
+        if (isActivated && (storedDeviceId.isNullOrBlank() || storedDeviceId == currentDeviceId)) {
             return LicenseStatus(
                 isLicensed = true,
                 isTrialActive = false,
                 licensedPhone = storedPhone,
                 deviceId = currentDeviceId,
-                isServerVerified = true,
+                isServerVerified = isServerVerified,
                 needsOnlineVerification = false,
                 errorType = LicenseErrorType.NONE
             )
         }
 
-        if (firstRunTime <= 0L) {
-            val errType = when {
-                lastSyncErrorType != LicenseErrorType.NONE -> lastSyncErrorType
-                !networkUp -> LicenseErrorType.OFFLINE
-                else -> LicenseErrorType.NEEDS_FIRST_SYNC
-            }
+        // 3) If trial was already confirmed expired (locally or restored from Firebase), stay locked
+        if (prefs.getBoolean(KEY_TRIAL_EXPIRED, false)) {
             return LicenseStatus(
                 isLicensed = false,
                 isTrialActive = false,
+                remainingDays = 0,
+                remainingHours = 0,
                 deviceId = currentDeviceId,
-                isServerVerified = false,
-                statusMessage = lastSyncNotice ?: if (!networkUp) {
-                    "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال بالشبكة للتحقق من سجل الجهاز."
-                } else {
-                    "بانتظار التحقق من خادم الترخيص في Firebase لهذا الجهاز."
-                },
-                needsOnlineVerification = true,
-                errorType = errType
+                isServerVerified = isServerVerified,
+                statusMessage = "انتهت الفترة التجريبية لهذا الجهاز (3 أيام). أدخل كود التنشيط للمتابعة.",
+                needsOnlineVerification = false,
+                errorType = LicenseErrorType.NONE
             )
         }
 
-        val effectiveTrialEnds = if (storedTrialEnds > 0L) storedTrialEnds else firstRunTime + TRIAL_DURATION_MS
-        return when (val timeCheck = resolveTrustedNowForTrial(prefs, prefs.getLong(KEY_LAST_SERVER_NOW, 0L))) {
+        // 4) First launch on this install: record start time from phone clock and enter app immediately!
+        val firstRunTime = prefs.getLong(KEY_FIRST_RUN, 0L)
+        if (firstRunTime <= 0L) {
+            val startNow = System.currentTimeMillis()
+            val trialEnds = startNow + TRIAL_DURATION_MS
+            prefs.edit()
+                .putLong(KEY_FIRST_RUN, startNow)
+                .putLong(KEY_TRIAL_ENDS_MS, trialEnds)
+                .putLong(KEY_HIGH_WATERMARK_MS, startNow)
+                .putLong(KEY_LAST_ELAPSED_RT, SystemClock.elapsedRealtime())
+                .putString(KEY_DEVICE_ID, currentDeviceId)
+                .putBoolean(KEY_TRIAL_EXPIRED, false)
+                .apply()
+
+            return LicenseStatus(
+                isLicensed = false,
+                isTrialActive = true,
+                remainingDays = 3L,
+                remainingHours = 72L,
+                deviceId = currentDeviceId,
+                isServerVerified = false,
+                needsOnlineVerification = false,
+                errorType = LicenseErrorType.NONE
+            )
+        }
+
+        // 5) Ongoing trial: evaluate against phone clock with rollback/tamper guard
+        val effectiveTrialEnds = prefs.getLong(KEY_TRIAL_ENDS_MS, 0L).let {
+            if (it > 0L) minOf(it, firstRunTime + TRIAL_DURATION_MS) else firstRunTime + TRIAL_DURATION_MS
+        }
+        val anchorMs = prefs.getLong(KEY_LAST_SERVER_NOW, 0L)
+
+        return when (val timeCheck = resolvePhoneTimeForTrial(prefs, firstRunTime, anchorMs)) {
             is TrustedTimeResult.Tampered -> LicenseStatus(
                 isLicensed = false,
                 isTrialActive = false,
                 isTampered = true,
                 deviceId = currentDeviceId,
-                isServerVerified = true,
+                isServerVerified = isServerVerified,
                 statusMessage = timeCheck.message,
-                needsOnlineVerification = true,
+                needsOnlineVerification = false,
                 errorType = LicenseErrorType.CLOCK_TAMPERED
             )
-            is TrustedTimeResult.Valid -> buildTrialStatus(
-                trustedNow = timeCheck.nowMs,
-                trialEndsMs = effectiveTrialEnds,
-                currentDeviceId = currentDeviceId,
-                isServerVerified = true
-            )
+            is TrustedTimeResult.Valid -> {
+                val status = buildTrialStatus(
+                    trustedNow = timeCheck.nowMs,
+                    trialEndsMs = effectiveTrialEnds,
+                    currentDeviceId = currentDeviceId,
+                    isServerVerified = isServerVerified
+                )
+                if (!status.isTrialActive && !status.isLicensed) {
+                    prefs.edit().putBoolean(KEY_TRIAL_EXPIRED, true).apply()
+                }
+                status
+            }
         }
     }
 

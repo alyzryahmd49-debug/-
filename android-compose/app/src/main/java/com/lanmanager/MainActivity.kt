@@ -442,13 +442,7 @@ fun LanManagerApp(
     }
 
     var licenseStatus by remember { mutableStateOf(LicenseManager.checkLicenseStatus(context)) }
-    var isCheckingLicense by remember {
-        mutableStateOf(
-            !licenseStatus.isLicensed &&
-                !licenseStatus.isTrialActive &&
-                licenseStatus.needsOnlineVerification
-        )
-    }
+    var isCheckingLicense by remember { mutableStateOf(false) }
 
     val refreshLicense: () -> Unit = {
         isCheckingLicense = true
@@ -459,7 +453,10 @@ fun LanManagerApp(
     }
 
     LaunchedEffect(Unit) {
-        refreshLicense()
+        LicenseManager.syncWithServer(context) { updated ->
+            licenseStatus = updated
+            isCheckingLicense = false
+        }
     }
 
     var wasNetworkOnline by remember { mutableStateOf(isNetworkOnline) }
@@ -474,42 +471,23 @@ fun LanManagerApp(
     }
 
     if (!licenseStatus.isLicensed && !licenseStatus.isTrialActive) {
-        if (isCheckingLicense && licenseStatus.needsOnlineVerification) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.background
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
+        Surface(color = MaterialTheme.colorScheme.background) {
+            ActivationScreen(
+                needsOnlineVerification = false,
+                statusMessage = if (licenseStatus.errorType == LicenseErrorType.CLOCK_TAMPERED ||
+                    licenseStatus.errorType == LicenseErrorType.SIGNATURE_ERROR
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(24.dp)
-                    ) {
-                        CircularProgressIndicator()
-                        Text(
-                            text = "جارٍ التحقق من حالة الترخيص...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    licenseStatus.statusMessage
+                } else {
+                    null
+                },
+                errorType = licenseStatus.errorType,
+                isCheckingLicense = isCheckingLicense,
+                onRetryVerification = refreshLicense,
+                onActivatedSuccessfully = {
+                    licenseStatus = LicenseManager.checkLicenseStatus(context)
                 }
-            }
-        } else {
-            Surface(color = MaterialTheme.colorScheme.background) {
-                ActivationScreen(
-                    needsOnlineVerification = licenseStatus.needsOnlineVerification,
-                    statusMessage = licenseStatus.statusMessage,
-                    errorType = licenseStatus.errorType,
-                    isCheckingLicense = isCheckingLicense,
-                    onRetryVerification = refreshLicense,
-                    onActivatedSuccessfully = {
-                        licenseStatus = LicenseManager.checkLicenseStatus(context)
-                    }
-                )
-            }
+            )
         }
     } else if (session == null) {
         Surface(color = MaterialTheme.colorScheme.background) {
