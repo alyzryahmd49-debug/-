@@ -1,6 +1,7 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const admin = require("firebase-admin");
+const crypto = require("crypto");
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -16,8 +17,68 @@ function sanitizeDeviceId(raw) {
 }
 
 /**
+ * Canonical permit string shared byte-for-byte with Android `LicenseManager.buildCanonicalPermit`.
+ */
+function buildCanonicalPermit({
+  deviceId,
+  isLicensed,
+  firstRunMs,
+  trialEndsMs,
+  serverNowMs,
+  licensedPhone,
+}) {
+  return [
+    "v1",
+    String(deviceId || ""),
+    isLicensed ? "1" : "0",
+    String(Math.floor(Number(firstRunMs) || 0)),
+    String(Math.floor(Number(trialEndsMs) || 0)),
+    String(Math.floor(Number(serverNowMs) || 0)),
+    String(licensedPhone || ""),
+  ].join("|");
+}
+
+/**
+ * Signs an offline usage permit using an ECDSA P-256 private key stored ONLY in server env/secret
+ * `LICENSE_SIGNING_PRIVATE_KEY` (PEM format, supports escaped `\n`).
+ * Returns DER-encoded Base64 signature compatible with Java `SHA256withECDSA`.
+ */
+function signOfflinePermit(permitFields) {
+  const rawKey = process.env.LICENSE_SIGNING_PRIVATE_KEY || "";
+  const privateKeyPem = rawKey.trim().replace(/\\n/g, "\n");
+  if (!privateKeyPem) {
+    return { permitPayload: null, permitSignature: null };
+  }
+
+  try {
+    const permitPayload = buildCanonicalPermit(permitFields);
+    const signer = crypto.createSign("SHA256");
+    signer.update(permitPayload, "utf8");
+    signer.end();
+    const permitSignature = signer.sign(privateKeyPem, "base64");
+    return { permitPayload, permitSignature };
+  } catch (err) {
+    console.error("Failed to sign offline permit:", err && err.message ? err.message : err);
+    return { permitPayload: null, permitSignature: null };
+  }
+}
+
+function resolveEarliestFirstRunMs(data, fallbackMs) {
+  const candidates = [];
+  if (typeof data.firstRunMs === "number" && data.firstRunMs > 0) {
+    candidates.push(Math.floor(data.firstRunMs));
+  }
+  if (data.firstRunAt && typeof data.firstRunAt.toMillis === "function") {
+    const tsMs = data.firstRunAt.toMillis();
+    if (tsMs > 0) candidates.push(Math.floor(tsMs));
+  }
+  return candidates.length > 0 ? Math.min(...candidates) : fallbackMs;
+}
+
+/**
  * 1) Server-authoritative 3-day one-time trial check & init (uses server clock ONLY).
  *    Preserves any existing `device_trials/{deviceId}` documents already in Firestore.
+ *    Issues a digitally signed offline permit when `LICENSE_SIGNING_PRIVATE_KEY` is configured.
  */
 exports.checkOrInitTrial = onCall({ region: "us-central1" }, async (request) => {
   if (!request.auth) {
@@ -36,34 +97,45 @@ exports.checkOrInitTrial = onCall({ region: "us-central1" }, async (request) => 
     const snap = await tx.get(docRef);
 
     if (!snap.exists) {
+      const trialEndsMs = serverNowMs + TRIAL_DURATION_MS;
       tx.set(docRef, {
         deviceId,
         authUid: request.auth.uid,
         firstRunMs: serverNowMs,
+        trialEndsMs,
         firstRunAt: admin.firestore.FieldValue.serverTimestamp(),
         lastSeenMs: serverNowMs,
         lastSeenAt: admin.firestore.FieldValue.serverTimestamp(),
         isActivated: false,
         licensedPhone: null,
       });
+
+      const signed = signOfflinePermit({
+        deviceId,
+        isLicensed: false,
+        firstRunMs: serverNowMs,
+        trialEndsMs,
+        serverNowMs,
+        licensedPhone: null,
+      });
+
       return {
         isLicensed: false,
         isTrialActive: true,
         remainingDays: 3,
         remainingHours: 72,
         firstRunMs: serverNowMs,
+        trialEndsMs,
         serverNowMs,
         licensedPhone: null,
+        permitPayload: signed.permitPayload,
+        permitSignature: signed.permitSignature,
       };
     }
 
     const data = snap.data() || {};
-    const existingFirstRun =
-      typeof data.firstRunMs === "number" && data.firstRunMs > 0
-        ? data.firstRunMs
-        : data.firstRunAt && typeof data.firstRunAt.toMillis === "function"
-          ? data.firstRunAt.toMillis()
-          : serverNowMs;
+    const existingFirstRun = resolveEarliestFirstRunMs(data, serverNowMs);
+    const trialEndsMs = existingFirstRun + TRIAL_DURATION_MS;
 
     // Never overwrite firstRunMs with a newer timestamp!
     tx.set(
@@ -72,6 +144,7 @@ exports.checkOrInitTrial = onCall({ region: "us-central1" }, async (request) => 
         deviceId,
         authUid: request.auth.uid,
         firstRunMs: existingFirstRun,
+        trialEndsMs,
         lastSeenMs: serverNowMs,
         lastSeenAt: admin.firestore.FieldValue.serverTimestamp(),
       },
@@ -79,14 +152,27 @@ exports.checkOrInitTrial = onCall({ region: "us-central1" }, async (request) => 
     );
 
     if (data.isActivated === true && (!data.deviceId || data.deviceId === deviceId)) {
+      const licensedPhone = data.licensedPhone || null;
+      const signed = signOfflinePermit({
+        deviceId,
+        isLicensed: true,
+        firstRunMs: existingFirstRun,
+        trialEndsMs,
+        serverNowMs,
+        licensedPhone,
+      });
+
       return {
         isLicensed: true,
         isTrialActive: false,
         remainingDays: 0,
         remainingHours: 0,
         firstRunMs: existingFirstRun,
+        trialEndsMs,
         serverNowMs,
-        licensedPhone: data.licensedPhone || null,
+        licensedPhone,
+        permitPayload: signed.permitPayload,
+        permitSignature: signed.permitSignature,
       };
     }
 
@@ -95,16 +181,37 @@ exports.checkOrInitTrial = onCall({ region: "us-central1" }, async (request) => 
       const remainingMs = TRIAL_DURATION_MS - elapsed;
       const remainingHours = Math.floor(remainingMs / (1000 * 60 * 60));
       const remainingDays = Math.min(3, Math.floor(remainingHours / 24) + 1);
+      const signed = signOfflinePermit({
+        deviceId,
+        isLicensed: false,
+        firstRunMs: existingFirstRun,
+        trialEndsMs,
+        serverNowMs,
+        licensedPhone: null,
+      });
+
       return {
         isLicensed: false,
         isTrialActive: true,
         remainingDays,
         remainingHours,
         firstRunMs: existingFirstRun,
+        trialEndsMs,
         serverNowMs,
         licensedPhone: null,
+        permitPayload: signed.permitPayload,
+        permitSignature: signed.permitSignature,
       };
     }
+
+    const signed = signOfflinePermit({
+      deviceId,
+      isLicensed: false,
+      firstRunMs: existingFirstRun,
+      trialEndsMs,
+      serverNowMs,
+      licensedPhone: null,
+    });
 
     return {
       isLicensed: false,
@@ -112,8 +219,11 @@ exports.checkOrInitTrial = onCall({ region: "us-central1" }, async (request) => 
       remainingDays: 0,
       remainingHours: 0,
       firstRunMs: existingFirstRun,
+      trialEndsMs,
       serverNowMs,
       licensedPhone: null,
+      permitPayload: signed.permitPayload,
+      permitSignature: signed.permitSignature,
     };
   });
 
@@ -184,11 +294,13 @@ exports.activateLicense = onCall({ region: "us-central1" }, async (request) => {
 
   const trialRef = db.collection("device_trials").doc(deviceId);
   let firstRunMs = serverNowMs;
+  let trialEndsMs = serverNowMs + TRIAL_DURATION_MS;
 
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(trialRef);
     const existing = snap.exists ? snap.data() || {} : {};
-    firstRunMs = typeof existing.firstRunMs === "number" && existing.firstRunMs > 0 ? existing.firstRunMs : serverNowMs;
+    firstRunMs = resolveEarliestFirstRunMs(existing, serverNowMs);
+    trialEndsMs = firstRunMs + TRIAL_DURATION_MS;
 
     tx.set(
       trialRef,
@@ -199,6 +311,7 @@ exports.activateLicense = onCall({ region: "us-central1" }, async (request) => {
         licensedPhone: cleanPhone,
         activatedAt: admin.firestore.FieldValue.serverTimestamp(),
         firstRunMs,
+        trialEndsMs,
         lastSeenMs: serverNowMs,
         lastSeenAt: admin.firestore.FieldValue.serverTimestamp(),
       },
@@ -219,12 +332,24 @@ exports.activateLicense = onCall({ region: "us-central1" }, async (request) => {
     }
   });
 
+  const signed = signOfflinePermit({
+    deviceId,
+    isLicensed: true,
+    firstRunMs,
+    trialEndsMs,
+    serverNowMs,
+    licensedPhone: cleanPhone,
+  });
+
   return {
     success: true,
     isLicensed: true,
     licensedPhone: cleanPhone,
     firstRunMs,
+    trialEndsMs,
     serverNowMs,
+    permitPayload: signed.permitPayload,
+    permitSignature: signed.permitSignature,
   };
 });
 

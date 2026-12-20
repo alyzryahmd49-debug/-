@@ -430,15 +430,73 @@ fun LanManagerApp(
     }
 
     var licenseStatus by remember { mutableStateOf(LicenseManager.checkLicenseStatus(context)) }
-    LaunchedEffect(Unit) {
+    var isCheckingLicense by remember {
+        mutableStateOf(
+            !licenseStatus.isLicensed &&
+                !licenseStatus.isTrialActive &&
+                licenseStatus.needsOnlineVerification
+        )
+    }
+
+    val refreshLicense: () -> Unit = {
+        isCheckingLicense = true
         LicenseManager.syncWithServer(context) { updated ->
             licenseStatus = updated
+            isCheckingLicense = false
         }
     }
 
+    LaunchedEffect(Unit) {
+        refreshLicense()
+    }
+
+    var wasNetworkOnline by remember { mutableStateOf(isNetworkOnline) }
+    LaunchedEffect(isNetworkOnline) {
+        if (isNetworkOnline && !wasNetworkOnline) {
+            LicenseManager.syncWithServer(context) { updated ->
+                licenseStatus = updated
+                isCheckingLicense = false
+            }
+        }
+        wasNetworkOnline = isNetworkOnline
+    }
+
     if (!licenseStatus.isLicensed && !licenseStatus.isTrialActive) {
-        Surface(color = MaterialTheme.colorScheme.background) {
-            ActivationScreen(onActivatedSuccessfully = { licenseStatus = LicenseManager.checkLicenseStatus(context) })
+        if (isCheckingLicense && licenseStatus.needsOnlineVerification) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        CircularProgressIndicator()
+                        Text(
+                            text = "جارٍ التحقق من حالة الترخيص...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            Surface(color = MaterialTheme.colorScheme.background) {
+                ActivationScreen(
+                    needsOnlineVerification = licenseStatus.needsOnlineVerification,
+                    statusMessage = licenseStatus.statusMessage,
+                    isCheckingLicense = isCheckingLicense,
+                    onRetryVerification = refreshLicense,
+                    onActivatedSuccessfully = {
+                        licenseStatus = LicenseManager.checkLicenseStatus(context)
+                    }
+                )
+            }
         }
     } else if (session == null) {
         Surface(color = MaterialTheme.colorScheme.background) {

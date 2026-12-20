@@ -38,7 +38,11 @@ import com.lanmanager.ui.theme.BrandTheme
 
 @Composable
 fun ActivationScreen(
-    onActivatedSuccessfully: () -> Unit
+    onActivatedSuccessfully: () -> Unit,
+    needsOnlineVerification: Boolean = false,
+    statusMessage: String? = null,
+    isCheckingLicense: Boolean = false,
+    onRetryVerification: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -126,7 +130,11 @@ fun ActivationScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "انتهت الفترة التجريبية (3 أيام). أدخل رقم الهاتف المسجل وكود التنشيط لتفعيل النسخة الكاملة واستئناف إدارة الشبكة.",
+                text = if (needsOnlineVerification) {
+                    "يرجى الاتصال بالإنترنت للتحقق من سجل هذا الجهاز واستعادة حالة الترخيص أو الفترة التجريبية."
+                } else {
+                    "انتهت الفترة التجريبية (3 أيام). أدخل رقم الهاتف المسجل وكود التنشيط لتفعيل النسخة الكاملة واستئناف إدارة الشبكة."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -245,6 +253,15 @@ fun ActivationScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    AnimatedVisibility(visible = !statusMessage.isNullOrBlank() && errorMessage == null && successMessage == null) {
+                        statusMessage?.let { msg ->
+                            FeedbackBanner(
+                                message = msg,
+                                tone = if (needsOnlineVerification) "warning" else "info"
+                            )
+                        }
+                    }
+
                     AnimatedVisibility(visible = errorMessage != null) {
                         errorMessage?.let { err ->
                             FeedbackBanner(message = err, tone = "error")
@@ -281,6 +298,33 @@ fun ActivationScreen(
                             }
                         }
                     )
+
+                    OutlinedButton(
+                        onClick = onRetryVerification,
+                        enabled = !isCheckingLicense && !isSubmitting,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                    ) {
+                        if (isCheckingLicense) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isCheckingLicense) "جارٍ التحقق..." else "إعادة التحقق عبر الإنترنت",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
 
