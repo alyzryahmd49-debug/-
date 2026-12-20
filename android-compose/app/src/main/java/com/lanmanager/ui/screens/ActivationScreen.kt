@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lanmanager.data.LicenseErrorType
 import com.lanmanager.data.LicenseManager
 import com.lanmanager.ui.components.AppCard
 import com.lanmanager.ui.components.FeedbackBanner
@@ -41,6 +42,7 @@ fun ActivationScreen(
     onActivatedSuccessfully: () -> Unit,
     needsOnlineVerification: Boolean = false,
     statusMessage: String? = null,
+    errorType: LicenseErrorType = LicenseErrorType.NONE,
     isCheckingLicense: Boolean = false,
     onRetryVerification: () -> Unit = {}
 ) {
@@ -120,7 +122,12 @@ fun ActivationScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "تفعيل ترخيص شبكتي",
+                text = when {
+                    !needsOnlineVerification -> "تفعيل ترخيص شبكتي"
+                    errorType == LicenseErrorType.OFFLINE -> "الاتصال بالإنترنت مطلوب"
+                    errorType == LicenseErrorType.NEEDS_FIRST_SYNC -> "التحقق من الجهاز مطلوب"
+                    else -> "تعذر التحقق من الترخيص"
+                },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
@@ -130,10 +137,19 @@ fun ActivationScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = if (needsOnlineVerification) {
-                    "يرجى الاتصال بالإنترنت للتحقق من سجل هذا الجهاز واستعادة حالة الترخيص أو الفترة التجريبية."
-                } else {
-                    "انتهت الفترة التجريبية (3 أيام). أدخل رقم الهاتف المسجل وكود التنشيط لتفعيل النسخة الكاملة واستئناف إدارة الشبكة."
+                text = when {
+                    !needsOnlineVerification ->
+                        "انتهت الفترة التجريبية (3 أيام). أدخل رقم الهاتف المسجل وكود التنشيط لتفعيل النسخة الكاملة واستئناف إدارة الشبكة."
+                    errorType == LicenseErrorType.OFFLINE ->
+                        "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال بالشبكة للتحقق من سجل هذا الجهاز واستعادة حالة الترخيص أو الفترة التجريبية."
+                    errorType == LicenseErrorType.NEEDS_FIRST_SYNC ->
+                        "اضغط على زر إعادة التحقق أدناه للاتصال بخادم Firebase وتسجيل أو استعادة حالة هذا الجهاز."
+                    errorType == LicenseErrorType.CLOCK_TAMPERED ->
+                        "تم رصد تغيير في ساعة الجهاز. يرجى ضبط الوقت وإعادة التحقق عبر الإنترنت."
+                    errorType == LicenseErrorType.TIMEOUT ->
+                        "استغرق الاتصال بخادم Firebase وقتاً أطول من المعتاد. يرجى إعادة المحاولة."
+                    else ->
+                        "الهاتف متصل بالشبكة لكن تعذر إكمال التحقق مع خادم Firebase. راجع السبب الموضح أدناه ثم أعد المحاولة."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -255,9 +271,22 @@ fun ActivationScreen(
 
                     AnimatedVisibility(visible = !statusMessage.isNullOrBlank() && errorMessage == null && successMessage == null) {
                         statusMessage?.let { msg ->
+                            val bannerTone = when (errorType) {
+                                LicenseErrorType.AUTH_ERROR,
+                                LicenseErrorType.FUNCTION_NOT_FOUND,
+                                LicenseErrorType.SERVER_ERROR,
+                                LicenseErrorType.SERVER_UNAVAILABLE,
+                                LicenseErrorType.SIGNATURE_ERROR,
+                                LicenseErrorType.CLOCK_TAMPERED,
+                                LicenseErrorType.DEVICE_ID_ERROR -> "error"
+                                LicenseErrorType.OFFLINE,
+                                LicenseErrorType.TIMEOUT,
+                                LicenseErrorType.NEEDS_FIRST_SYNC -> "warning"
+                                LicenseErrorType.NONE -> if (needsOnlineVerification) "warning" else "info"
+                            }
                             FeedbackBanner(
                                 message = msg,
-                                tone = if (needsOnlineVerification) "warning" else "info"
+                                tone = bannerTone
                             )
                         }
                     }

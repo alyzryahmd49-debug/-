@@ -1,12 +1,27 @@
 package com.lanmanager.data
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import java.security.MessageDigest
+
+/**
+ * Result of ensuring a Firebase Auth session (Anonymous sign-in) is ready.
+ */
+data class AuthCheckResult(
+    val uid: String? = null,
+    val errorCode: String? = null,
+    val errorMessage: String? = null,
+    val exception: Exception? = null
+) {
+    val isSuccess: Boolean get() = !uid.isNullOrBlank()
+}
 
 /**
  * Stable user identity tied to (username + hardware ANDROID_ID) and backed by Firebase Auth.
@@ -17,6 +32,12 @@ import java.security.MessageDigest
  */
 object StableIdentity {
     private const val TAG = "StableIdentity"
+    private const val AUTH_TIMEOUT_MS = 18_000L
+
+    private val authLock = Any()
+    private var authInFlight = false
+    private val pendingAuthCallbacks = mutableListOf<(AuthCheckResult) -> Unit>()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun getStableDeviceId(context: Context): String = LicenseManager.getDeviceId(context)
 
@@ -42,26 +63,144 @@ object StableIdentity {
         FirebaseAuth.getInstance().currentUser?.uid
     }.getOrNull()
 
+    private fun dispatchAuthResult(result: AuthCheckResult) {
+        val callbacks: List<(AuthCheckResult) -> Unit>
+        synchronized(authLock) {
+            authInFlight = false
+            callbacks = pendingAuthCallbacks.toList()
+            pendingAuthCallbacks.clear()
+        }
+        mainHandler.post {
+            callbacks.forEach { cb ->
+                runCatching { cb(result) }
+            }
+        }
+    }
+
     /**
-     * Silently ensures an authenticated Firebase Auth session exists so Firestore Security Rules
-     * and Cloud Functions receive a verified `request.auth.uid`.
+     * Silently ensures an authenticated Firebase Auth session exists and reports exact failure details.
+     * Coalesces concurrent calls so app startup never launches duplicate `signInAnonymously()` requests.
+     */
+    fun ensureFirebaseAuthDetailed(
+        forceRefresh: Boolean = false,
+        onReady: (AuthCheckResult) -> Unit
+    ) {
+        val auth = runCatching { FirebaseAuth.getInstance() }.getOrElse { err ->
+            val ex = err as? Exception ?: Exception(err.message ?: "FirebaseAuth init failed")
+            Log.e(TAG, "Failed to obtain FirebaseAuth instance", ex)
+            mainHandler.post {
+                onReady(
+                    AuthCheckResult(
+                        errorCode = "AUTH_INIT_FAILED",
+                        errorMessage = ex.localizedMessage ?: ex.message,
+                        exception = ex
+                    )
+                )
+            }
+            return
+        }
+
+        val current = auth.currentUser
+        if (current != null && !forceRefresh) {
+            mainHandler.post { onReady(AuthCheckResult(uid = current.uid)) }
+            return
+        }
+
+        if (current != null && forceRefresh) {
+            current.getIdToken(true)
+                .addOnSuccessListener {
+                    mainHandler.post { onReady(AuthCheckResult(uid = current.uid)) }
+                }
+                .addOnFailureListener { err ->
+                    Log.w(TAG, "Cached anonymous token refresh failed; signing in again", err)
+                    runCatching { auth.signOut() }
+                    startAnonymousSignIn(auth, onReady)
+                }
+            return
+        }
+
+        startAnonymousSignIn(auth, onReady)
+    }
+
+    private fun startAnonymousSignIn(
+        auth: FirebaseAuth,
+        onReady: (AuthCheckResult) -> Unit
+    ) {
+        var shouldStart = false
+        synchronized(authLock) {
+            pendingAuthCallbacks.add(onReady)
+            if (!authInFlight) {
+                authInFlight = true
+                shouldStart = true
+            }
+        }
+        if (!shouldStart) return
+
+        val timeoutRunnable = Runnable {
+            synchronized(authLock) {
+                if (!authInFlight) return@Runnable
+            }
+            Log.e(TAG, "Anonymous Firebase Auth timed out after ${AUTH_TIMEOUT_MS}ms")
+            dispatchAuthResult(
+                AuthCheckResult(
+                    errorCode = "AUTH_TIMEOUT",
+                    errorMessage = "انتهت مهلة مصادقة Firebase Auth"
+                )
+            )
+        }
+        mainHandler.postDelayed(timeoutRunnable, AUTH_TIMEOUT_MS)
+
+        runCatching {
+            auth.signInAnonymously()
+                .addOnSuccessListener { res ->
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    val uid = res.user?.uid
+                    if (!uid.isNullOrBlank()) {
+                        Log.i(TAG, "Anonymous Firebase Auth succeeded (uid length=${uid.length})")
+                        dispatchAuthResult(AuthCheckResult(uid = uid))
+                    } else {
+                        Log.e(TAG, "Anonymous Firebase Auth returned null user/uid")
+                        dispatchAuthResult(
+                            AuthCheckResult(
+                                errorCode = "AUTH_NULL_USER",
+                                errorMessage = "أعاد Firebase Auth جلسة فارغة"
+                            )
+                        )
+                    }
+                }
+                .addOnFailureListener { e ->
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    val authCode = (e as? FirebaseAuthException)?.errorCode
+                        ?: e::class.java.simpleName
+                    Log.e(TAG, "Anonymous auth failed [code=$authCode]: ${e.message}", e)
+                    dispatchAuthResult(
+                        AuthCheckResult(
+                            errorCode = authCode,
+                            errorMessage = e.localizedMessage ?: e.message,
+                            exception = e
+                        )
+                    )
+                }
+        }.onFailure { err ->
+            mainHandler.removeCallbacks(timeoutRunnable)
+            val ex = err as? Exception ?: Exception(err.message ?: "signInAnonymously threw")
+            Log.e(TAG, "Anonymous auth threw synchronously", ex)
+            dispatchAuthResult(
+                AuthCheckResult(
+                    errorCode = ex::class.java.simpleName,
+                    errorMessage = ex.localizedMessage ?: ex.message,
+                    exception = ex
+                )
+            )
+        }
+    }
+
+    /**
+     * Backwards-compatible wrapper that delivers only the Firebase Auth UID (or null on failure).
      */
     fun ensureFirebaseAuth(onReady: (String?) -> Unit = {}) {
-        runCatching {
-            val auth = FirebaseAuth.getInstance()
-            val current = auth.currentUser
-            if (current != null) {
-                onReady(current.uid)
-                return
-            }
-            auth.signInAnonymously()
-                .addOnSuccessListener { res -> onReady(res.user?.uid) }
-                .addOnFailureListener { e ->
-                    Log.w(TAG, "Anonymous auth failed (enable Anonymous sign-in in Firebase Console)", e)
-                    onReady(null)
-                }
-        }.onFailure {
-            onReady(null)
+        ensureFirebaseAuthDetailed { result ->
+            onReady(result.uid)
         }
     }
 

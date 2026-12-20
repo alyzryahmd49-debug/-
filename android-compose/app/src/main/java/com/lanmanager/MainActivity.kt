@@ -42,6 +42,9 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import com.lanmanager.data.LicenseErrorType
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -345,23 +348,32 @@ fun LanManagerApp(
     }
 
     var isNetworkOnline by remember {
-        val activeNet = connectivityManager?.activeNetwork
-        val caps = connectivityManager?.getNetworkCapabilities(activeNet)
-        mutableStateOf(caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true)
+        mutableStateOf(LicenseManager.hasInternetConnection(context))
     }
 
     DisposableEffect(connectivityManager) {
+        val mainHandler = Handler(Looper.getMainLooper())
+        val refreshNetworkState = {
+            mainHandler.post {
+                isNetworkOnline = LicenseManager.hasInternetConnection(context)
+            }
+        }
+
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
 
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { isNetworkOnline = true }
-            override fun onLost(network: Network) { isNetworkOnline = false }
-            override fun onUnavailable() { isNetworkOnline = false }
+            override fun onAvailable(network: Network) { refreshNetworkState() }
+            override fun onLost(network: Network) { refreshNetworkState() }
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                refreshNetworkState()
+            }
+            override fun onUnavailable() { refreshNetworkState() }
         }
 
         try { connectivityManager?.registerNetworkCallback(request, callback) } catch (_: Exception) {}
+        refreshNetworkState()
         onDispose { try { connectivityManager?.unregisterNetworkCallback(callback) } catch (_: Exception) {} }
     }
 
@@ -490,6 +502,7 @@ fun LanManagerApp(
                 ActivationScreen(
                     needsOnlineVerification = licenseStatus.needsOnlineVerification,
                     statusMessage = licenseStatus.statusMessage,
+                    errorType = licenseStatus.errorType,
                     isCheckingLicense = isCheckingLicense,
                     onRetryVerification = refreshLicense,
                     onActivatedSuccessfully = {
